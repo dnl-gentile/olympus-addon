@@ -12,4 +12,4 @@ In the client, keep an old reminder preference enabled and check login, mailbox/
 
 ## Scope for review
 
-The Council/news interface reference and event-planning UI await the author's design review. This build does not claim to resolve cross-guild chat, unknown native realm identity, missing member proofs, census divergence or the separately reviewed guild-forwarding security finding. The transport prototype is preserved in a separate local review worktree because it caused compatibility failures. No private Link code, new authority, guessed realm ID, accounting reset or verification reset belongs in this candidate.
+The Council/news interface reference and event-planning UI await the author's design review. This build does not claim to resolve cross-guild chat, unknown native realm identity, missing member proofs or census divergence. Broader transport changes require a separate compatibility review. No private Link code, new authority, guessed realm ID, accounting reset or verification reset belongs in this candidate.
