@@ -2,11 +2,14 @@
 local H = ...
 local test, eq, W = H.test, H.eq, H.World
 local M = assert(loadfile(H.ROOT .. "tests/arena/lib/money-world.lua"))(H)
-local function Setup()
+local function Setup(reminders)
 	local w = W.New({ compliance = "shipped" })
 	local p, t, mail = M.Client(w, W.NAMES.fighterA, { money = 1000000 }), M.Role(w, "treasurer", { money = 1000000 }), M.Role(w, "treasurerMail", { money = 1000000 })
 	for _, c in ipairs({ p, t, mail }) do
 		c.ns.splitNames = true; c.ns.Comm.Hash36 = H.ns.Comm.Hash36
+		-- Retain the old reminder's safety/Privacy coverage under an explicit opt-in;
+		-- ordinary scenes and the production-policy regressions keep the shipped default.
+		if reminders then c.ns.Dues.REMINDERS_ENABLED = true end
 		-- World has its own Locales table; fill that same table (Dues captured it at load),
 		-- as the actual TOC does before the runtime modules, without replacing its identity.
 		assert(loadfile(H.ADDON_DIR .. "Locales/WeeklyBriefText.lua"))("Olympus", c.ns)
@@ -154,8 +157,35 @@ test("Dues payer loop: receipt bursts stay private, paced and coalesced, replay 
 	eq(#p.printed, count, "replays grant no new receipt or notice")
 end)
 
+test("tithe notifications paused: mailbox and trade stay silent across reset and reload with old reminder preferences", function()
+	local w, p = Setup()
+	for _, stage in ipairs({ "old preference", "next reset", "reload" }) do
+		if stage == "next reset" then w.clock = w.clock + p.ns.Dues.WEEK end
+		if stage == "reload" then w:Logout(p); w:Login(p); p.ns.splitNames = true end
+		p.rdb.duesPayer = p.rdb.duesPayer or {}
+		p.rdb.duesPayer[p.name] = p.rdb.duesPayer[p.name] or { version = 1, weeks = {} }
+		local saved = p.rdb.duesPayer[p.name]
+		saved.reminderOff = false
+		eq(w:As(p, p.ns.Dues.Pays), true); eq(Status(w, p), "unknown")
+		local before, calls, sends = #p.printed, #p.win.calls, #w.sent
+		w:Fire(p, "MAIL_INBOX_UPDATE"); w:Fire(p, "TRADE_SHOW")
+		eq(w:As(p, p.ns.Dues.PayerReminder, "mail"), false, stage)
+		eq(w:As(p, p.ns.Dues.PayerReminder, "trade"), false, stage)
+		eq(saved.reminded, nil); eq(#p.printed, before); eq(#p.win.calls, calls); eq(#w.sent, sends)
+		local lines = {}; w:As(p, p.ns.Dues.SummaryLines, lines)
+		for _, line in ipairs(lines) do
+			for _, label in ipairs({ p.ns.L.DUES_PAYER_REMIND_ON, p.ns.L.DUES_PAYER_REMIND_OFF, p.ns.L.DUES_PAYER_DISMISS }) do
+				eq(line.text and line.text:find(label, 1, true) ~= nil, false, "no inactive reminder control")
+			end
+		end
+		for _, item in ipairs(w:As(p, p.ns.Consent.Items)) do eq(item.key == "dues-reminder", false, "Privacy hides the inactive reminder") end
+	end
+	Intent(w, p); eq(Status(w, p), "unknown", "deliberate payment preparation remains available")
+	M.NoErrors(w)
+end)
+
 test("Dues payer loop: local reminders are once per reset, dismissible and opt-out, never fill, send, accept or sanction", function()
-	local w, p, t = Setup()
+	local w, p, t = Setup(true)
 	local calls, sent = #p.win.calls, #w.sent
 	w:Fire(p, "MAIL_INBOX_UPDATE")
 	local s = p.rdb.duesPayer[p.name]; eq(s.reminded, p.ns.Dues.Week())
@@ -173,7 +203,7 @@ end)
 
 test("Dues payer loop: instance and combat suppress the actual local reminder without consuming its reset or changing manual payment", function()
 	for _, busy in ipairs({ "instance", "combat" }) do
-		local w, p = Setup()
+		local w, p = Setup(true)
 		p[busy] = true
 		local before, calls, sends = #p.printed, #p.win.calls, #w.sent
 		eq(w:As(p, p.ns.Dues.PayerReminder, "mail"), false, busy)
@@ -327,7 +357,7 @@ test("Dues payer loop: the same short name on another linked realm cannot retrie
 end)
 
 test("Dues payer loop: real Privacy choice is per character, local only, never pending or an automatic popup", function()
-	local w, p, t = Setup()
+	local w, p, t = Setup(true)
 	local C, key = p.ns.Consent, "dues-reminder"
 	eq(w:As(p, C.Answer, key), true, "local reminder default, not a new sharing default")
 	local item

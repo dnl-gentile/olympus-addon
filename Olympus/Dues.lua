@@ -98,6 +98,10 @@ Dues.MAX_OUTBOX = 300        -- whispers waiting on the Treasurer's client at mo
 Dues.REMOVE_FRESH = 600      -- a removal needs the Treasurer's list of the last 10 minutes
 Dues.PAGE = 25               -- rows shown, 25 more a click
 
+-- Automatic tithe solicitations are paused. Saved local reminder preferences never
+-- override this release policy; manual payment, native receipts and the books stay available.
+Dues.REMINDERS_ENABLED = false
+
 Dues.shown = nil             -- the guild opened on the dues page (nil: the page's own list)
 
 local MAX_COPPER = 2147483647
@@ -1758,16 +1762,18 @@ function Dues.SummaryLines(lines)
 				if pending then tt:AddLine(L.DUES_PENDING:format(Coins(pending), Dues.DateLabel(from)), 1, 0.82, 0, true) end
 			end }
 		lines[#lines + 1] = { text = Grey(Dues.PaymentText()) }
-		local saved = PayerStore()
-		lines[#lines + 1] = { text = Grey(saved and saved.reminderOff and L.DUES_PAYER_REMIND_OFF or L.DUES_PAYER_REMIND_ON),
-			onClick = function()
-				local s = PayerStore()
-				if s then s.reminderOff = not s.reminderOff end
-				ns.Fire("DUES_PAYER_CHANGED")
-				ns.Fire("TREASURY_CHANGED")
-			end }
-		if saved and not saved.reminderOff and saved.dismissed ~= Dues.Week() then
-			lines[#lines + 1] = { text = Grey(L.DUES_PAYER_DISMISS), onClick = function() Dues.DismissPayerReminder() end }
+		if Dues.REMINDERS_ENABLED then
+			local saved = PayerStore()
+			lines[#lines + 1] = { text = Grey(saved and saved.reminderOff and L.DUES_PAYER_REMIND_OFF or L.DUES_PAYER_REMIND_ON),
+				onClick = function()
+					local s = PayerStore()
+					if s then s.reminderOff = not s.reminderOff end
+					ns.Fire("DUES_PAYER_CHANGED")
+					ns.Fire("TREASURY_CHANGED")
+				end }
+			if saved and not saved.reminderOff and saved.dismissed ~= Dues.Week() then
+				lines[#lines + 1] = { text = Grey(L.DUES_PAYER_DISMISS), onClick = function() Dues.DismissPayerReminder() end }
+			end
 		end
 	end
 	if not Dues.Sees() then return end
@@ -2127,6 +2133,7 @@ StaticPopupDialogs[DAILY_REMINDER] = {
 }
 
 function Dues.DailyReminder()
+	if not Dues.REMINDERS_ENABLED then return false end
 	local _, enabled = ContributionPolicy()
 	if not enabled or not Dues.Pays() or not PrimeGuild(GetGuildInfo("player"))
 		or ns.King.Preview() or (ns.ViewAs and ns.ViewAs.Previewing and ns.ViewAs.Previewing())
@@ -2145,6 +2152,7 @@ function Dues.DailyReminder()
 end
 
 function Dues.PayerReminder(kind)
+	if not Dues.REMINDERS_ENABLED then return false end
 	if ContributionPolicy() then return false end
 	-- F26-10 explicitly keeps this unsolicited reminder out of instances. As with the nearby
 	-- Treasury/Consent/Letters notices, combat also waits; neither consumes this reset's reminder.
@@ -2167,8 +2175,8 @@ ns.On("INIT", function()
 	local C = ns.Consent
 	if not C or not C.Register then return end
 	C.Register({ key = "dues-reminder", label = "DUES_PAYER_PRIVACY_LABEL", text = "DUES_PAYER_PRIVACY_TEXT",
-		shown = function() return Dues.Pays() == true end, perCharacter = true,
-		get = function() local s = PayerStore(); return s ~= nil and s.reminderOff ~= true end,
+		shown = function() return Dues.REMINDERS_ENABLED and Dues.Pays() == true end, perCharacter = true,
+		get = function() local s = PayerStore(); return Dues.REMINDERS_ENABLED and s ~= nil and s.reminderOff ~= true end,
 		set = function(on) Dues.DismissPayerReminder(not on) end,
 		pending = function() return false end })
 end)

@@ -472,8 +472,9 @@ WoW channel number to join). Each channel is exclusive to a rank:
   and a plain member of another guild is in no census, so gets none). Guild and officer chat show
   the office marks alone (the King's gold, a High Councillor's silver, a guild master's bronze and
   the verified Legate or department shields), never
-  the star. Everyone there is of your guild, and you know who they are. Never on Olympus's own
-  lines ([Olympus], [Captains], [Lords] and the Chat tab), which show the name in its colour alone.
+  the star. Everyone there is of your guild, and you know who they are. Olympus's native channel
+  lines ([Olympus], [Captains], [Lords]) keep the name in its colour alone; the addon's Chat tab
+  also shows the verified office marks from 1.6.5, as described below.
   Through the game's own name filter, so the name's link, right-click and /r stay the game's. On
   by default (`/oly chatmarks off` hides them), hidden with the gamepad UI, and a High
   Councillor's on the King's screen while the council's names are hidden. The 1.1.5 letter
@@ -604,9 +605,11 @@ bottom-to-top always gives the same tab order, and changing role or debug view n
   and **N new** at the bottom takes you down to them.
 - By each name, the name in its colour (the High Council's for a councillor, the writer's class
   for anyone else), the Treasurer's coin, **Steward** or **Hand** after the King's, and
-  **The Royal Dev** after the author's, on every line of his on the page. No mark
-  before a name since 1.1.5: Olympus's marks show in the game's own chat instead, where players
-  outside Olympus are ([Channels](#channels), `/oly chatmarks`). A click on a name whispers that
+  **The Royal Dev** after the author's, on every line of his on the page. From 1.6.5, the existing
+  verified office mark also appears before the name: the same dragon, Queen's head or office
+  shield as in native chat, with a councillor's chosen icon. A claimed guild or role grants no
+  mark, and ordinary members get no star. Cover names and council masking hide the relevant
+  marks; `/oly chatmarks off` and the gamepad UI hide these added marks too. A click on a name whispers that
   player, in Olympus's whisper window.
 - The gear can hide the adjacent guild label on this computer (shown by default), including in
   the Bones table panel. Tooltips and guild search keep the guild; message identity and

@@ -57487,18 +57487,17 @@ do
 		end)
 	end)
 
-	-- (Changed on purpose, 1.1.5, the author's call: no mark before a name in a header, where the
-	-- King's crown, the High Council's mark, silver, bronze and the star were. Olympus's marks are in
-	-- the game's own chat now, where players outside Olympus are; the name's colour, the Treasurer's
-	-- coin and the King's tags stay.)
-	test("1.1.1 Chat tab: a header: no mark before the name (1.1.5); the High Council's colour, the class's, the Treasurer's coin, Steward and Hand", function()
+	-- 1.6.5 restores verified office marks to these headers; the old no-mark assertion now
+	-- checks the requested positive result, while ordinary members still get no star.
+	test("1.6.5 Chat tab: verified header marks retain the High Council colour, class colour, Treasurer coin, Steward and Hand", function()
 		WithWindow(function(w)
 			local saved = { byName = ns.Roster.byName, rankName = GuildControlGetRankName, loginAt = ns.Comm.loginAt, steward = ns.King.IsStewardName,
-				hand = ns.King.IsHandName, tex = C_Texture, masked = ns.CouncilMasked }
+				hand = ns.King.IsHandName, tex = C_Texture, masked = ns.CouncilMasked, marks = ns.db.chatMarks }
 			local ok, err = pcall(function()
 				local bns = setmetatable({ On = function() end, RegisterEvent = function() end }, { __index = ns })
 				assert(loadfile(ADDON_DIR .. "Borders.lua"))("Olympus", bns)
 				ns.Borders = bns.Borders
+				ns.db.chatMarks = true
 				ns.rdb.council = { names = { ["sage owl"] = true } } -- (made-up names only)
 				ns.Roster.byName = { ["Raider Guy-Realm"] = 2, ["Vet Guy-Realm"] = 3, ["Plain Guy-Realm"] = 4 }
 				GuildControlGetRankName = function(i) return ({ "Master", "Officer", "Raider", "Veteran", "Member" })[i] end
@@ -57526,17 +57525,16 @@ do
 					return b.who:GetText()
 				end
 				local STAR = "|TInterface\\AddOns\\Olympus\\media\\borders\\star:14:14|t"
-				local function NoMark(h, what)
-					assert(not h:find(ns.CROWN_ICON, 1, true) and not h:find(ns.HIGH_COUNCIL_MARK, 1, true) and not h:find("|A:", 1, true)
-						and not h:find(STAR, 1, true), what .. ": no mark before the name: " .. h)
+				local function NoStar(h, what)
+					assert(not h:find(STAR, 1, true), what .. ": ordinary-member stars stay absent: " .. h)
 				end
 				for _, text in ipairs({ "the king speaks", "a councillor speaks", "a lord speaks", "a raider speaks", "a veteran speaks",
 					"a member speaks", "the treasurer speaks", "a steward speaks", "a hand speaks" }) do
-					NoMark(Header(text), text)
+					NoStar(Header(text), text)
 				end
-				eq(Header("the king speaks"):sub(1, #"Asmongold Asmongler"), "Asmongold Asmongler", "the King's name first")
+				assert(Header("the king speaks"):find("|A:nameplates-icon-elite-gold:14:14|aAsmongold Asmongler", 1, true), "the King's existing mark before his name")
 				local h = Header("a councillor speaks")
-				eq(h:sub(1, #("|c" .. ns.HIGH_COUNCIL_COLOR .. "Sage Owl|r")), "|c" .. ns.HIGH_COUNCIL_COLOR .. "Sage Owl|r", "the council's colour, first: " .. h)
+				assert(h:find("|A:nameplates-icon-elite-silver:14:14|a|c" .. ns.HIGH_COUNCIL_COLOR .. "Sage Owl|r", 1, true), "the council's existing mark and colour: " .. h)
 				RAID_CLASS_COLORS = { PALADIN = { colorStr = "fff58cba" } }
 				w.CW.Render()
 				assert(Header("a member speaks"):find("|cfff58cbaPlain Guy|r", 1, true), "the class's colour")
@@ -57560,6 +57558,7 @@ do
 			end)
 			ns.Roster.byName, GuildControlGetRankName, ns.Comm.loginAt = saved.byName, saved.rankName, saved.loginAt
 			ns.King.IsStewardName, ns.King.IsHandName, C_Texture, ns.CouncilMasked = saved.steward, saved.hand, saved.tex, saved.masked
+			ns.db.chatMarks = saved.marks
 			if not ok then error(err, 0) end
 		end)
 	end)
@@ -59807,9 +59806,11 @@ test("watch: chat moderation: the Chat tab: a deleted line keeps its greyed name
 				local doc = assert(ReadFile(ROOT .. path)):gsub("%s+", " ")
 				assert(doc:find("a line you write here keeps it muted in chat", 1, true), path .. ": the mute")
 				assert(doc:find("the line you are reading stays in its place while new lines come in and the oldest go", 1, true), path .. ": the scroll")
-				-- (1.1.5, the author's call: the Chat tab shows no mark; the rule of a proven guild is the game's
-				-- own chat's now. These asked the Chat tab's marks until then.)
-				assert(doc:find("No mark before a name since 1.1.5", 1, true), path .. ": no mark in the Chat tab")
+				-- 1.6.5 restores verified office marks in the addon tab, retaining privacy and opt-out.
+				-- This replaces the previous no-marks claim because the actual rendered behavior changed.
+				assert(doc:find("verified office mark also appears before the name", 1, true), path .. ": office mark in the Chat tab")
+				assert(doc:find("ordinary members get no star", 1, true), path .. ": no ordinary member mark")
+				assert(doc:find("the gamepad UI hide these added marks too", 1, true), path .. ": input-mode guard")
 				assert(doc:find("a plain member of another guild is in no census, so gets none", 1, true), path .. ": no mark where the guild can't be checked")
 				assert(not doc:find("from the same facts as the borders and the nameplate marks", 1, true), path .. ": no longer the same facts")
 				assert(doc:find("a click puts it back in the box when the box is empty", 1, true), path .. ": the note")
@@ -64981,7 +64982,7 @@ end)()
 	end)
 
 	test("1.4.0: the version, the TOC's files in order, the new message types in Comm.lua's list", function()
-		eq(ns.VERSION, "1.6.4.1") -- the release has one identity in both folders
+		eq(ns.VERSION, "1.6.5") -- the release has one identity in both folders
 		local toc = assert(ReadFile(ADDON_DIR .. "Olympus.toc"))
 		eq(toc:match("## Version:%s*(%S+)"), ns.VERSION)
 		eq(ns.Workshop.Newer("1.4.0", "1.3.3"), true, "the launch release is newer")
@@ -65436,12 +65437,14 @@ end)()
 		return n
 	end
 
-	test("1.6.4.1 release identity: the quiet patch agrees across both TOCs and retains the archived localized letters", function()
-		eq(ns.VERSION, "1.6.4.1")
+	test("1.6.5 release identity: the release agrees across all three TOCs and retains the archived localized letters", function()
+		eq(ns.VERSION, "1.6.5")
 		for _, path in ipairs({ "Olympus/Olympus.toc", "Olympus_Arena/Olympus_Arena.toc" }) do
 			local toc = assert(ReadFile(ROOT .. path))
 			eq(toc:match("## Version:%s*(%S+)"), ns.VERSION, path)
 		end
+		local site = assert(ReadFile(ROOT .. "OlympusSiteAggregate/OlympusSiteAggregate.toc"))
+		eq(site:match("## Version:%s*(%S+)"), ns.VERSION .. "-site.1")
 		for _, code in ipairs({ "enUS", "ptBR" }) do
 			local savedLocale = GetLocale
 			GetLocale = function() return code end
@@ -65496,30 +65499,31 @@ end)()
 		end)
 	end)
 
-	test("1.6.4.1 version letters: maintenance upgrades schedule no letter or retry timers and keep manual history", function()
-		local release = ns.VERSION
-		eq(release, "1.6.4.1")
-		for _, pad in ipairs({ false, true }) do
-			for _, baseline in ipairs({ "1.6.3", "1.6.4" }) do
-				WithLetters(function(w)
-					GamepadStyle(pad)
-					ns.db.lettersAutoVersion = baseline
-					ns.db.lettersRead = { ["1.6.3"] = true }
-					ns.Consent.Show():Hide()
-					w.login(); w.tick()
-					eq(w.Letters.Has(release), false, "no new letter content")
-					eq(#w.after, 0, "no delayed notice")
-					eq(#w.every, 0, "no retry polling")
-					eq(w.Letters.Ask("update"), false)
-					eq(w.Letters.Holds(), false, "no pending maintenance letter")
-					eq(w.Letters.Frame(), nil, "nothing opened")
-					eq(ns.db.lettersAutoVersion, baseline, "no invented read baseline")
-					eq(ns.db.lettersRead[release], nil, "no letter falsely marked read")
-					eq(ns.db.lettersRead["1.6.4"], nil, "unread archive remains unread")
-					eq(ns.db.lettersRead["1.6.3"], true, "old read state preserved")
-					eq(w.Letters.Show("1.6.4"), true, "archive remains available manually")
-					eq(w.Letters.Frame().version, "1.6.4")
-				end, release)
+	test("1.6.4.1 and 1.6.5 version letters: quiet upgrades schedule no letter or retry timers and keep manual history", function()
+		-- Keep the archived maintenance patch explicit; the running candidate is checked separately too.
+		for _, release in ipairs({ "1.6.4.1", ns.VERSION }) do
+			for _, pad in ipairs({ false, true }) do
+				for _, baseline in ipairs({ "1.6.3", "1.6.4" }) do
+					WithLetters(function(w)
+						GamepadStyle(pad)
+						ns.db.lettersAutoVersion = baseline
+						ns.db.lettersRead = { ["1.6.3"] = true }
+						ns.Consent.Show():Hide()
+						w.login(); w.tick()
+						eq(w.Letters.Has(release), false, "no new letter content")
+						eq(#w.after, 0, "no delayed notice")
+						eq(#w.every, 0, "no retry polling")
+						eq(w.Letters.Ask("update"), false)
+						eq(w.Letters.Holds(), false, "no pending maintenance letter")
+						eq(w.Letters.Frame(), nil, "nothing opened")
+						eq(ns.db.lettersAutoVersion, baseline, "no invented read baseline")
+						eq(ns.db.lettersRead[release], nil, "no letter falsely marked read")
+						eq(ns.db.lettersRead["1.6.4"], nil, "unread archive remains unread")
+						eq(ns.db.lettersRead["1.6.3"], true, "old read state preserved")
+						eq(w.Letters.Show("1.6.4"), true, "archive remains available manually")
+						eq(w.Letters.Frame().version, "1.6.4")
+					end, release)
+				end
 			end
 		end
 	end)

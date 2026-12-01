@@ -214,12 +214,13 @@ local function GM(guild)
 	for _, m in ipairs(D.Roster()) do if m.rank == 0 and not Hidden(m.raw) then return ns.FullName(ns.Normal(m.raw)) end end
 end
 local function MayReceive()
-	return D.Available() and not Preview() and not Hidden(ns.me) and (D.Pays() or Same(GM(), ns.me))
+	return D.REMINDERS_ENABLED and D.Available() and not Preview() and not Hidden(ns.me) and (D.Pays() or Same(GM(), ns.me))
 end
 local function NoticeText(week, name, officer, amount, copper, known, guild)
 	return ("DG~1~N~%d~%s~%s~%d~%d~%d~%d"):format(week, guild or GetGuildInfo("player"), name, officer and 1 or 0, amount, copper, known)
 end
 function G.QueueNotices(week)
+	if not D.REMINDERS_ENABLED then return false end
 	if not G.Keeper() then return false end
 	local since = Clock() - D.WeekStart(D.Week())
 	if week ~= D.Week() - 1 or since < 0 or since > G.NOTICE_FOR then return false end
@@ -244,6 +245,7 @@ function G.QueueNotices(week)
 	return true
 end
 function G.Pump()
+	if not D.REMINDERS_ENABLED then return false end
 	if Clock() < nextSend or not G.Keeper() or not T.CanSend() then return false end
 	local batches = {}
 	for key, q in pairs(queue) do
@@ -293,7 +295,7 @@ T.OnPrivate("DG", {
 	from = function(sender) return MayReceive() and T.TreasurerPin(sender) == 1 end,
 	to = MayReceive,
 	send = function(to, text)
-		if not G.Keeper() or not T.CanSend() then return false end
+		if not D.REMINDERS_ENABLED or not G.Keeper() or not T.CanSend() then return false end
 		for _, q in pairs(queue) do
 			if D.MandatoryGuild(q.guild) and Current(q.identity) and q.text == text and Same(q.to, to) and q.week == D.Week() - 1
 				and Clock() - q.at >= 0 and Clock() - q.at <= G.NOTICE_FOR and not Hidden(q.payer, q.guild) then
