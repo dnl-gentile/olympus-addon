@@ -99,6 +99,30 @@ local function NoErrors(w)
 	for _, c in ipairs(w.clients) do eq(#c.errors, 0, table.concat(c.errors, "; ")) end
 end
 
+for _, locale in ipairs({ "enUS", "ptBR" }) do
+	test("tithe notifications paused: Treasurer summary explains the pause without changing recorded weeks (" .. locale .. ")", function()
+		local w, t, _, p = Setup(false); local week = TwoMisses(w, t)
+		-- Each World owns its locale API; do not change the harness's host GetLocale.
+		t.globals.GetLocale = function() return locale end
+		w:As(t, function()
+			assert(loadfile(ROOT .. "Olympus/Locales/DuesGraceText.lua"))("Olympus", t.ns)
+			local saved = t.ns.rdb.duesGrace.weeks[week]
+			local before = t.ns.DuesGrace.Progress(p.name)
+			local lines = {}; t.ns.DuesGrace.SummaryLines(lines)
+			local hint = assert(lines[1], "Treasurer summary has its explanation").text
+			assert(hint:find(locale == "ptBR" and "Avisos automáticos ao jogador e ao Guild Master estão pausados."
+				or "Automatic player and Guild Master notices are paused.", 1, true), locale .. ": summary must describe the shipped pause")
+			assert(not hint:find(locale == "ptBR" and "gera um aviso privado" or "prompts a private notice", 1, true), locale .. ": no promise of automatic notices")
+			assert(hint:find(locale == "ptBR" and "Não registrado não significa não pago" or "Not recorded does not mean unpaid", 1, true), locale .. ": missing evidence is not a nonpayment verdict")
+			eq(lines[1].wrap, true)
+			eq(t.ns.rdb.duesGrace.weeks[week], saved, "reading the summary retains the recorded history")
+			eq(t.ns.DuesGrace.Progress(p.name).misses, before.misses)
+			eq(before.misses, 2, "the two covered missing weeks remain recorded")
+		end)
+		NoErrors(w)
+	end)
+end
+
 test("tithe notifications paused: covered unpaid weeks keep their private history without queueing payer or GM notices", function()
 	local w, t, king, p = Setup(false); local week = TwoMisses(w, t)
 	w:As(t, function()
