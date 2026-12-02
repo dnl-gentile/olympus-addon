@@ -727,6 +727,10 @@ local function BuildWindow()
 		if lab.OpenPanels(db) then win:Hide() end
 	end)
 
+	MakeButton(win, "Interface studio", 125, 300, -139, function()
+		if lab.OpenStudio(db) then win:Hide() end
+	end)
+
 	local divider = win:CreateTexture(nil, "ARTWORK")
 	divider:SetColorTexture(0.52, 0.38, 0.21, 0.6)
 	divider:SetPoint("TOPLEFT", 12, -164); divider:SetPoint("TOPRIGHT", -12, -164); divider:SetHeight(1)
@@ -789,5 +793,7 @@ SLASH_OLYMPUSFXLAB2 = "/olyfx"
 SlashCmdList.OLYMPUSFXLAB = function(input)
 	if (input or ""):lower():match("^%s*panels%s*$") then
 		if db and lab.OpenPanels(db) and win then win:Hide() end
-	else Toggle() end
+	elseif (input or ""):lower():match("^%s*interface%s*$") then
+		if db and lab.OpenStudio(db) and win then win:Hide() end
+	else lab.CloseStudio(); Toggle() end
 end

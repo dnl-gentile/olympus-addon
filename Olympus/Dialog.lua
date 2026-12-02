@@ -149,6 +149,9 @@ function ns.Window(name, parent, opts)
 		ns.EscapeCloses(f:GetName())
 		f:HookScript("OnShow", function(self) ns.EscapeCloses(self:GetName()) end)
 	end
+	-- Named windows here are created by Olympus's private constructor. The editor
+	-- receives their structural name and appearance, not their current body/title text.
+	if ns.LayoutStudio and name then ns.LayoutStudio.Root("window." .. name, f, name) end
 	return f
 end
 

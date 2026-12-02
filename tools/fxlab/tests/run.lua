@@ -153,3 +153,117 @@ assert(OlympusFxLabFrame.shown)
 click("Panel designer",OlympusFxLabFrame)
 assert(ed.shown and not OlympusFxLabFrame.shown and M.Export(db.panelLayout)==blob)
 print("FX Lab panel model and UI checks passed")
+
+local studio=ns.StudioModel
+local function eqRows(actual,expected) assert(studio.Export(actual)==studio.Export(expected)) end
+local profile={{id="main/elements/title",dx=12,color={r=.25,g=.5,b=.75,a=1},texture=42}}
+profile[#profile+1]={id="main/title",font="Fonts\\FRIZQT__.TTF",fontSize=14}
+local packed=assert(studio.Export(profile))
+assert(not studio.Valid("font","Fonts\\..\\external.ttf"))
+assert(not studio.Valid("font","Interface\\AddOns\\bad.ttf"))
+assert(not studio.Valid("font","Fonts\\bad.lua"))
+eqRows(assert(studio.Import(packed:gsub("\n","\r\n"))),profile)
+assert(not studio.Import("OLYMPUS-STUDIO/1\nmain/你好\tdx=12"))
+assert(not studio.Import(packed.."\na\tdx=0\tdx=1"))
+assert(not studio.Import(packed.."\na\ttexture=Interface%5CAddOns%5Cbad"))
+assert(not studio.Import(string.rep("x",studio.maxBytes+1)))
+assert(not studio.Import("return RunScript('x')"))
+assert(not studio.Export({{id="a",dx=0/0}}))
+local committed,preview={},nil
+local rejected=false
+local bridge={}
+function bridge:GetLayoutNodes()
+	local patches={}
+	for _,patch in ipairs(preview or committed) do patches[patch.id]=patch end
+	local p=patches.main or {}
+	local art=patches.art or {}
+	local w,h=p.width or 100,p.height or 50
+	return {{id="main",label="Window",kind="Frame",visible=true,live=true,rect={x=16+(p.dx or 0)*2,y=16+(p.dy or 0)*2,width=w*2,height=h*2,scale=2},
+		properties={width=w,height=h,dx=p.dx or 0,dy=p.dy or 0},capabilities={dx=true,dy=true,width=true,height=true}},
+		{id="art",label="Emblem",kind="Texture",visible=true,live=true,rect={x=24,y=24,width=32,height=32,scale=1},
+			properties={texture=art.texture or 42},capabilities={texture=true,atlas=true}}}
+end
+function bridge:GetLayoutState() return {committed=committed,draft=preview,active=preview~=nil} end
+function bridge:PreviewLayout(rows)
+	if rejected then return false,"denied" end
+	preview=rows
+	return true
+end
+function bridge:CommitLayout() if preview then committed=preview end; preview=nil; return true end
+local combat=false
+InCombatLockdown=function() return combat end
+function bridge:CancelLayout()
+	if combat then return false,"combat" end
+	preview=nil; return true
+end
+local s=assert(studio.Open(bridge,{}))
+assert(s:Edit("main",{dx=8}) and preview[1].dx==8)
+rejected=true
+assert(not s:Edit("main",{dx=10}) and s.rows[1].dx==8 and #s.undo==1)
+rejected=false
+assert(s:History("undo") and #preview==0 and s:History("redo") and preview[1].dx==8)
+assert(s:Commit() and committed[1].dx==8)
+assert(s:Edit("main",{dy=5}) and s:Cancel() and not preview and not s.rows[1].dy)
+assert(s:Edit("main",nil) and #preview==0)
+s:Cancel()
+local registered=0
+OlympusAPI={Has=function(feature) return feature=="ui.layout-studio" end,Register=function(name)
+	assert(name=="OlympusFxLab"); registered=registered+1; return bridge
+end}
+function methods:HasFocus() return self.focus==true end
+function methods:SetFocus() self.focus=true end
+function methods:ClearFocus() self.focus=false end
+function methods:ClearAllPoints() self.points={} end
+function methods:SetPoint(...) self.points=self.points or {}; self.points[#self.points+1]={...} end
+function methods:IsVisible() return self:IsShown() and (not self.parent or self.parent:IsVisible()) end
+SlashCmdList.OLYMPUSFXLAB("interface")
+local studioRoot=assert(OlympusFxLabStudio)
+assert(studioRoot:IsShown() and registered==1)
+click("Window")
+local selectOverlay
+for _,o in ipairs(all) do if o.parent==studioRoot and o.scripts.OnDragStart then selectOverlay=o end end
+assert(selectOverlay and selectOverlay:IsShown())
+cursorX,cursorY=100,50
+press(selectOverlay,"OnDragStart")
+cursorX,cursorY=110,55
+press(selectOverlay,"OnDragStop")
+assert(preview[1].dx==18 and preview[1].dy==5)
+click("Save layout")
+assert(committed[1].dx==18 and studio.Import(db.studio.profile)[1].dy==5)
+click("Reset element")
+assert(preview and #preview==0)
+combat=true
+studioRoot.scripts.OnEvent(studioRoot,"PLAYER_REGEN_DISABLED")
+assert(not studioRoot:IsShown() and preview and committed[1].dx==18)
+combat=false
+studioRoot.scripts.OnEvent(studioRoot,"PLAYER_REGEN_ENABLED")
+assert(not preview and committed[1].dx==18)
+SlashCmdList.OLYMPUSFXLAB("interface")
+assert(registered==1 and studioRoot:IsShown())
+click("Emblem")
+click("Native artwork")
+click("      Question mark")
+eqRows(preview, {committed[1],{id="art",texture="Interface\\Icons\\INV_Misc_QuestionMark"}})
+click("Undo")
+eqRows(preview,committed)
+click("Paste profile")
+local profileEntry
+for _,o in ipairs(all) do if o.kind=="EditBox" and o.focus then profileEntry=o end end
+assert(profileEntry)
+profileEntry:SetText("not a profile")
+click("Preview profile")
+eqRows(preview,committed)
+profileEntry:SetText(studio.Export({{id="main",width=120,height=60}}))
+click("Preview profile")
+assert(preview[1].width==120 and preview[1].height==60)
+click("Window")
+local corner=find("Button","+",selectOverlay)
+cursorX,cursorY=120,60
+press(corner,"OnDragStart")
+cursorX,cursorY=130,55
+press(corner,"OnDragStop")
+assert(preview[1].width==130 and preview[1].height==65)
+style=1
+studioRoot.scripts.OnEvent(studioRoot,"INPUT_DEVICE_INTERFACE_TRANSITION",style)
+assert(not studioRoot:IsShown() and not preview)
+print("Interface Studio model, actual controls, bridge lifecycle, scaled drag and resize checks passed")

@@ -1,4 +1,4 @@
-OLYMPUS FX LAB 1.0
+OLYMPUS FX LAB 1.1
 A sandbox for the shadow target effect. Every value has a slider or a field, the result shows
 live in game, and Export gives you the numbers to send back.
 
@@ -59,3 +59,30 @@ layers. The draft is local to this installation, separate from the effect settin
    Close the import box to cancel. Up to 48 layers and 512 bytes per label/art name.
 5. Close the editor with the X. /reload and reopen it to continue. Switching to gamepad UI
    closes the editor; return to mouse and keyboard and reopen it to resume.
+
+OLYMPUS INTERFACE STUDIO
+Install the matching version of Olympus to edit its live interface. Type /fxlab interface, or
+click Interface studio in either FX Lab window. On the first connection, choose Yes for
+Olympus FX Lab in /oly privacy, then reopen the studio. Use a mouse outside combat.
+
+1. Click Open Olympus. Open the page or Arena view you want to design, then Refresh tree.
+   Search by name or ID, or click Pick on screen and click an Olympus element. The smallest
+   visible rectangle under the pointer wins. The tree also selects covered elements. Click a
+   selected parent again to fold or unfold its children. Scroll or page through the tree.
+2. Drag the gold outline to move the selected element. Drag the + corner to resize.
+   Grid cycles between 1, 4 and 8 units. Align left lines up the left edge with the parent.
+   Deselect to use the underlying Olympus controls again.
+3. Enter exact offsets, dimensions, opacity, native font face, size, flags, RGBA, draw layer, blend mode
+   or artwork where offered. Positive X goes right and positive Y goes up. Press Enter to
+   preview. RGBA uses four comma-separated numbers from 0 to 1. Font flags accept OUTLINE,
+   THICKOUTLINE, MONOCHROME or a blank value. Native font faces use Fonts\\<name>.ttf or .otf.
+4. Select a texture and choose Native artwork. Search the built-in Olympus/Arena artwork and
+   assets reported by the open pages. To use other client art, enter an exact atlas name,
+   native Interface path or numeric file ID in the inspector. Availability depends on the client.
+5. Edits change the local preview. Undo/Redo steps through edits. Reset element or Reset all
+   previews the original layout. Save layout commits the preview on this client. Cancel edits,
+   closing the studio, or switching input mode discards the preview. Combat parks the editor.
+   Preview-only elements are labelled when selected and must be reset before saving.
+6. Copy profile gives you portable plain text. On another client, open the corresponding pages,
+   Paste profile, and Preview profile. Save layout when satisfied. These files contain visual
+   properties and element IDs. The studio does not send designs to other players.

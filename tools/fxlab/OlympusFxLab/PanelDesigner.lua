@@ -196,6 +196,7 @@ local function build(db)
 		button(editor,left,31,90,"+ "..kind,function() add(k) end)
 		left=left+94
 	end
+	button(editor,505,31,132,"Interface studio",function() if lab.OpenStudio(db) then editor:Hide() end end)
 	button(editor,790,31,93,"Import",function() openTransfer(true) end)
 	button(editor,885,31,93,"Export",function() openTransfer(false) end)
 	canvas=CreateFrame("Frame",nil,editor)
@@ -270,8 +271,12 @@ local function build(db)
 		if style==Enum.InputDeviceInterfaceType.Gamepad then editor:Hide() end
 	end)
 end
+function lab.ClosePanels()
+	if editor then editor:Hide() end
+end
 function lab.OpenPanels(db)
 	if lab.GamepadUI() then return false end
+	lab.CloseStudio()
 	if not editor then
 		items=M.Export(db.panelLayout) and db.panelLayout or M.Default()
 		db.panelLayout=items

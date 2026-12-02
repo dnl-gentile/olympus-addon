@@ -351,8 +351,7 @@ Card.PlaceRows = PlaceRows
 
 -- Builds (once) and fills `frame` with the card of event `id` at `size` ("compact", "window",
 -- "overlay"). Returns the model it drew (nil: an empty card with its reason).
-function Card.Build(frame, id, size)
-	if not frame then return nil end
+local function DrawCard(frame, id, size)
 	size = Card.SIZES[size] and size or "compact"
 	local w, h, px = unpack(Card.SIZES[size])
 	local c = rawget(frame, "arenaCard")
@@ -501,6 +500,11 @@ function Card.Build(frame, id, size)
 	return m
 end
 
+function Card.Build(frame, id, size)
+	if not frame then return nil end
+	return Kit.LayoutPass(rawget(frame, "layoutStudioRootId"), DrawCard, frame, id, size)
+end
+
 ---------------------------------------------------------------------------
 -- The window: Tale of the tape (660 x 580)
 ---------------------------------------------------------------------------
@@ -522,7 +526,9 @@ function Card.Open(id)
 		panel:SetPoint("TOPLEFT", 20, -52)
 		panel:SetSize(620, Card.SIZES.window[2] + 24)
 		window.inset = Kit.Inset(panel)
+		Kit.BindLayoutChild(window, panel, "panel", "Card panel")
 		window.body = CreateFrame("Frame", nil, panel)
+		Kit.BindLayoutChild(panel, window.body, "body", "Card content")
 		window.body:SetPoint("TOPLEFT", 12, -12)
 		window.body:SetSize(Card.SIZES.window[1], Card.SIZES.window[2])
 		window.copy = Kit.Button(window, 110, 24, L.ARENA_BTN_COPY, function() Kit.Copy(L.ARENA_TALE_TITLE, Card.CopyText(window.id)) end)

@@ -1586,8 +1586,7 @@ local function SubLine(v)
 	return table.concat(parts, " · ")
 end
 
-Refresh = function()
-	if not win or not win:IsShown() then return end
+local function DrawBoard()
 	local v = View()
 	local first = FT() and not FT().CanPlayPlayers()
 	if first then S.target = FR().TARGETS[1] end
@@ -1760,6 +1759,9 @@ Refresh = function()
 			end
 		end
 	end
+end
+Refresh = function()
+	if win and win:IsShown() then return ArenaUI.Kit.LayoutPass("window.OlympusArenaBoneThrow", DrawBoard) end
 end
 Board.Refresh = function() if win then Refresh() end end
 end
@@ -2688,6 +2690,7 @@ local function Help()
 	help:Hide()
 	help:SetScript("OnShow", function() if EscSync then EscSync() end end)
 	help:SetScript("OnHide", function() if EscSync then EscSync() end end)
+	if ns.LayoutStudio then ns.LayoutStudio.Root("window.OlympusArenaBoneThrowRules", help, "Bones rules") end
 end
 
 Board.guide = { W = GW, H = GH, SAFE = SAFE, PAGES = PAGES, MORPHEUS = MORPHEUS, ICONS = ICONS, INK = INK, OFF = OFF, REACH = REACH }
@@ -2764,6 +2767,7 @@ local function Ask()
 	ask:SetScript("OnHide", function() if ask.ticker then ask.ticker:Cancel(); ask.ticker = nil end; if EscSync then EscSync() end end)
 	ask:SetScript("OnShow", function() if EscSync then EscSync() end end)
 	ask:Hide()
+	if ns.LayoutStudio then ns.LayoutStudio.Root("window.OlympusArenaBoneThrowAsk", ask, "Bones invitation") end
 end
 
 local function AskRefresh()
@@ -3198,6 +3202,18 @@ local function Build()
 	end)
 	shell:SetScript("OnHide", function() if not held then win:Hide() end end)
 	win:Hide()
+	if ns.LayoutStudio then
+		-- The playing table travels between the shell and the matching game's host.
+		local tableId = "window.OlympusArenaBoneThrow"
+		for side, row in ipairs(rows) do
+			for _, role in ipairs({ "name", "line", "total", "tray", "mug" }) do
+				ns.LayoutStudio.Bind(tableId .. ".seat." .. side .. "." .. role, row[role],
+					{ parentId = tableId, label = "Seat " .. side .. " " .. role })
+			end
+		end
+		ns.LayoutStudio.Root(tableId, win, "Bones table")
+		ns.LayoutStudio.Root("window.OlympusArenaBoneThrowWindow", shell, "Bones window")
+	end
 end
 
 ---------------------------------------------------------------------------

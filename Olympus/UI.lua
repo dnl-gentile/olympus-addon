@@ -33,6 +33,44 @@ local HD_DEFAULT_H = 426            -- CommunitiesFrame.xml
 local main                          -- the window in use: frames.old or frames.hd
 local frames = {}                   -- style -> window, each created on first use
 local personFrames = {}             -- style -> person details panel (created on first use, further below)
+
+-- Only our native windows participate in the optional local layout editor. Labels are
+-- structural keys, never the player/guild text currently drawn by a widget.
+local function StudioRoot(f)
+	return f and ("main." .. f.style)
+end
+local function StudioRegister(f)
+	local studio = ns.LayoutStudio
+	if not studio or f.layoutStudioRegistered then return end
+	f.layoutStudioRegistered = true
+	local root = StudioRoot(f)
+	studio.Root(root, f, "Olympus " .. f.style)
+	for _, key in ipairs({ "total", "sub", "people", "headerHover", "colHeader", "scroll", "listBox",
+		"detail", "detailTitle", "detailText", "pageHelp", "helpButton", "viewAs", "CloseButton", "TitleText" }) do
+		local object = f[key]
+		if type(object) == "table" or type(object) == "userdata" then
+			studio.Bind(root .. "." .. key, object, { parentId = root, label = key })
+		end
+	end
+	for _, tab in ipairs(f.tabs or {}) do
+		if type(tab.key) == "string" and f.views[tab.key] then
+			studio.Bind(root .. ".tab." .. tab.key, tab, { parentId = root, label = "Tab: " .. tab.key })
+		end
+	end
+	for key, view in pairs(f.views or {}) do
+		view.layoutStudioId, view.layoutStudioRootId = root .. ".view." .. key, root
+		studio.Bind(view.layoutStudioId, view, { parentId = root, label = "Page: " .. key })
+	end
+end
+local function StudioBefore(f)
+	if ns.LayoutStudio and f then ns.LayoutStudio.BeforeLayout(StudioRoot(f)) end
+end
+local function StudioAfter(f)
+	if ns.LayoutStudio and f then
+		StudioRegister(f)
+		ns.LayoutStudio.AfterLayout(StudioRoot(f))
+	end
+end
 local playerProfile, playerReturn   -- the full-window person page, and the list page it returns to
 local playerTrail = {}              -- the person pages Back goes through first, oldest first: { person, scroll }
 
@@ -954,6 +992,9 @@ end
 local function CreateAPISurfacePage(f, surface)
 	f.apiSurfaceViews = f.apiSurfaceViews or {}
 	local page = CreateFrame("Frame", nil, f)
+	-- The client receives this actual frame in its build callback; it and its descendants
+	-- belong to that client, even though Olympus supplies the surrounding window.
+	if ns.LayoutStudio then ns.LayoutStudio.Exclude(page) end
 	local g = GEOMETRY[f.style]
 	page:SetPoint("TOPLEFT", f, "TOPLEFT", g.box.left, g.box.topNoCols or g.box.top)
 	page:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", g.box.right, g.buttons.y)
@@ -1558,6 +1599,8 @@ local function CreateMain(style)
 		UI.Layout()
 		if UI.OwnProfileShown() or self.tab == "census" then UI.RefreshSoon() end
 	end)
+	StudioRegister(f)
+	if ns.LayoutStudio then ns.LayoutStudio.AfterLayout(StudioRoot(f)) end
 	return f
 end
 
@@ -1920,6 +1963,21 @@ function UI.Layout()
 				b:Hide()
 			end
 		end
+	end
+end
+
+-- Match the renderer's finally boundary: an existing native layout error must not
+-- leave an edited window permanently inside an unfinished layout pass.
+do
+	local Layout = UI.Layout
+	function UI.Layout()
+		local target = main
+		if not target then return end
+		StudioBefore(target)
+		local ok, result = pcall(Layout)
+		StudioAfter(target)
+		if not ok then error(result, 0) end
+		return result
 	end
 end
 
@@ -2531,6 +2589,7 @@ end
 
 function UI.Refresh()
 	if not main or not main:IsShown() then return end
+	StudioBefore(main)
 	UI.lastRedraw = GetTime()
 	local started = Clock()
 	ns.SafeCall("ui refresh", function()
@@ -2731,6 +2790,20 @@ function UI.Refresh()
 	end)
 	local finished = started and Clock()
 	if finished then UI.lastCost = math.max(0, (finished - started) / 1000) end
+	StudioAfter(main)
+end
+
+-- A designer's explicit navigation uses the same real-character rules as the native
+-- rail. It cannot select a third-party page or turn a View-as preview into authority.
+function UI.OpenLayoutSurface(key)
+	if not ns.Gate.Allowed("layout-studio") then return false, "gamepad" end
+	if type(key) ~= "string" then return false, "surface" end
+	local definition = TAB_BY_KEY[key]
+	if not definition or definition.apiSurface then return false, "surface" end
+	local locked = UI.Locked()
+	if locked and key ~= "census" then return false, "unavailable" end
+	if TabRules(locked, nil)[key] == false then return false, "access" end
+	return UI.SelectTab(key)
 end
 
 -- Glued to the right of `host`, past its side tabs when it shows them (UI.DockOffset).
