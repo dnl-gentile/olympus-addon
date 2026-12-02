@@ -30692,7 +30692,7 @@ do
 			for _, f in ipairs(vendor) do assert(ReadFile(ADDON_DIR .. f), e.id .. ": " .. f .. " exists") end
 			if e.guard == "isolated" then assert(type(e.pins) == "table" and #e.pins > 0, e.id .. ": the game's lines that isolate it") end
 		end
-		for _, id in ipairs({ "slash", "communities-button", "tooltip-unit", "error-handler", "escape-list", "worldmap-icons", "map-overlay",
+		for _, id in ipairs({ "layout-studio", "slash", "communities-button", "tooltip-unit", "error-handler", "escape-list", "worldmap-icons", "map-overlay",
 			"dialogs", "chat-box", "issue-reporter", "who-quiet", "who", "chat-key", "player-menu", "borders", "chat-marks", "nameplates", "minimap" }) do
 			assert(seen[id], "listed: " .. id)
 		end
@@ -30722,9 +30722,9 @@ do
 		end
 		assert(n >= 15, "the ids asked: " .. n)
 		assert(asked["communities-button"], "GuildFrame.lua's, through its GATE constant")
-		-- Loaded right after Core.lua (the list first), before every file that asks it.
+		-- After Core, the registry and gate precede the layout bridge, which must be ready before UI construction.
 		local toc = assert(ReadFile(ADDON_DIR .. "Olympus.toc"))
-		assert(toc:find("\nCore%.lua\r?\nGamepadRegistry%.lua\r?\nGamepad%.lua\r?\nDiagnostics%.lua"), "the toc's order")
+		assert(toc:find("\nCore%.lua\r?\nGamepadRegistry%.lua\r?\nGamepad%.lua\r?\nLayoutStudio%.lua\r?\nDiagnostics%.lua"), "the toc's order")
 		WithStyle(function(style)
 			local w = NewGate(nil, style)
 			local G = w.G
