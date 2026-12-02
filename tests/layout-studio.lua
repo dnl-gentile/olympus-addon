@@ -177,10 +177,18 @@ test("layout studio: Olympus window is represented while an installed addon's ac
 	local nodes = assert(api:GetLayoutNodes())
 	local shell = assert(client.Main(C), "actual Olympus main window")
 	local shellId, found = "main." .. shell.style, {}
-	for _, node in ipairs(nodes) do found[node.id] = true end
+	for _, node in ipairs(nodes) do found[node.id] = node end
 	assert(found[shellId], "opening the actual shell registers its own root")
 	assert(found[shellId .. ".total"], "header total has a persistent semantic identity")
 	assert(found[shellId .. ".view.realm"], "the native Realm page is present in the same tree")
+	for _, family in ipairs({ { "buttons", shell.buttons }, { "detailButtons", shell.detailButtons },
+		{ "colHeader.column", shell.colHeader.buttons } }) do
+		assert(#family[2] > 0, "native slots exist in " .. family[1])
+		for i = 1, #family[2] do
+			local slot = assert(found[shellId .. "." .. family[1] .. "." .. i], "missing " .. family[1] .. " slot " .. i)
+			eq(slot.persistable, true, "fixed physical slot supports saved edits")
+		end
+	end
 	assertData(nodes, {})
 	eq(reads, 0, "page supplied to the external writer is an ownership boundary")
 	ns.Consent.Choose("api:examplepage", true)
@@ -547,4 +555,32 @@ test("layout studio: resizing the real shell survives synchronous native OnSizeC
 	eq(shell.views.realm:GetWidth(), childWidth)
 	eq(shell.views.crafters:GetWidth(), otherWidth)
 	assert(calls >= 4 and maximum == 1, "native callbacks ran without recursive editor mutation")
+end)
+
+test("layout studio: saved Realm action button slot keeps its native click after redraw and reset", function()
+	local C, _, api, ns = session()
+	assert(ns.UI.SelectTab("realm"))
+	local shell = assert(client.Main(C))
+	local slot, id = shell.buttons[1], "main." .. shell.style .. ".buttons.1"
+	local oldWidth, originalClick = slot:GetWidth(), assert(slot:GetScript("OnClick"))
+	assert(api:GetLayoutNodes())
+	assert(api:PreviewLayout({ { id = id, width = oldWidth + 17 } }))
+	eq(slot:GetScript("OnClick"), originalClick)
+	assert(api:CommitLayout())
+	ns.UI.Refresh()
+	eq(slot:GetWidth(), oldWidth + 17, "native redraw retains the saved slot width")
+	local rebound = assert(slot:GetScript("OnClick"))
+	assert(api:PreviewLayout({ { id = id, width = oldWidth + 25 } }))
+	assert(api:CancelLayout())
+	eq(slot:GetWidth(), oldWidth + 17)
+	eq(slot:GetScript("OnClick"), rebound, "preview and cancellation preserve the native handler")
+	local expanded, expand = nil, ns.Views.ExpandAll
+	ns.Views.ExpandAll = function(on) expanded = on; return expand(on) end
+	C.Click(slot)
+	eq(expanded, true, "edited slot still performs the Realm Expand All action")
+	eq(slot:GetWidth(), oldWidth + 17, "click-triggered redraw preserves the slot edit")
+	local clicked = assert(slot:GetScript("OnClick"))
+	assert(api:ResetLayout(id))
+	eq(slot:GetWidth(), oldWidth, "reset restores the native action width")
+	eq(slot:GetScript("OnClick"), clicked)
 end)

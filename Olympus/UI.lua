@@ -52,6 +52,16 @@ local function StudioRegister(f)
 			studio.Bind(root .. "." .. key, object, { parentId = root, label = key })
 		end
 	end
+	-- These are fixed physical slots, like list row slots. Their captions and actions
+	-- change with the page, while the reusable visual widgets keep their identities.
+	for _, key in ipairs({ "buttons", "detailButtons" }) do
+		for i, object in ipairs(f[key] or {}) do
+			studio.Bind(root .. "." .. key .. "." .. i, object, { parentId = root, label = key .. " slot " .. i })
+		end
+	end
+	for i, object in ipairs(f.colHeader and f.colHeader.buttons or {}) do
+		studio.Bind(root .. ".colHeader.column." .. i, object, { parentId = root .. ".colHeader", label = "Column header " .. i })
+	end
 	for _, tab in ipairs(f.tabs or {}) do
 		if type(tab.key) == "string" and f.views[tab.key] then
 			studio.Bind(root .. ".tab." .. tab.key, tab, { parentId = root, label = "Tab: " .. tab.key })
