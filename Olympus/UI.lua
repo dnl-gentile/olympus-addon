@@ -3384,12 +3384,15 @@ ns.On("DECREES_CHANGED", function() UI.RefreshSoon() end)
 -- The King's calls show on the Throne, the roll call in the Realm, the inspection in the Tabards
 -- (The Watch's, 1.2); since 1.1.5 the Agenda's current event shows in the King's week on top of
 -- the Decrees tab.
+local function BulletinShowing()
+	return main.tab == "census" and main.councilBulletin and main.councilBulletin:IsShown()
+end
 ns.On("THRONE_CHANGED", function()
-	if main and (main.tab == "throne" or main.tab == "realm" or ViewOf(main.tab) == "heraldry" or main.tab == "decrees" or main.tab == "census") then UI.RefreshSoon() end
+	if main and (main.tab == "throne" or main.tab == "realm" or ViewOf(main.tab) == "heraldry" or main.tab == "decrees" or BulletinShowing()) then UI.RefreshSoon() end
 end)
 -- 1.1.5: the King's week (Week.lua, whose changes fire the Board's event) tops the Decrees tab too:
 -- an entry heard or taken off, a sheet's counts, our own signup. The Board redraws itself (Board.lua).
-ns.On("BOARD_CHANGED", function() if main and (main.tab == "decrees" or main.tab == "census") then UI.RefreshSoon() end end)
+ns.On("BOARD_CHANGED", function() if main and (main.tab == "decrees" or BulletinShowing()) then UI.RefreshSoon() end end)
 ns.On("VOX_CHANGED", function() if main and main.tab == "vox" then UI.RefreshSoon() end end)
 -- The Treasurer's book and report: his tab, the King's Throne, the Realm's line under him.
 ns.On("TREASURY_CHANGED", function()
