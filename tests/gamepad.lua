@@ -2105,6 +2105,15 @@ test("council bulletin: census cards, narrow layout, event planning and both inp
 	ns.UI.Refresh()
 	local frame = assert(main.councilBulletin, "room beside the census")
 	eq(frame:GetPoint(), "TOPRIGHT")
+	local function CensusRedraws()
+		local count, original = 0, ns.UI.RefreshSoon
+		ns.UI.RefreshSoon = function() count = count + 1 end
+		ns.Fire("BOARD_CHANGED")
+		ns.Fire("THRONE_CHANGED")
+		ns.UI.RefreshSoon = original
+		return count
+	end
+	eq(CensusRedraws(), 2, "both agenda sources update an open bulletin")
 	eq(frame.bodies[1]:GetText(), ns.L.COUNCIL_NO_URGENT)
 	eq(frame.bodies[2]:GetText(), ns.L.COUNCIL_NO_EDICT)
 	eq(frame.bodies[3]:GetText(), ns.L.COUNCIL_NO_NEWS)
@@ -2113,6 +2122,7 @@ test("council bulletin: census cards, narrow layout, event planning and both inp
 	C.Click(frame.CloseButton)
 	eq(frame:IsShown(), false)
 	eq(ns.db.councilBulletinClosed, true)
+	eq(CensusRedraws(), 0, "a closed bulletin does not redraw the census for agenda changes")
 	main.rect[1] = 45
 	local reopen = assert(ns.CouncilBulletin.Refresh(main, true))
 	InClick(C, reopen.onClick)
