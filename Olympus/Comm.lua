@@ -499,6 +499,7 @@ end
 --   Workshop HA HI HK HQ HR HS HT V1 V2 V3 V4 V5 V6 | Olympus Link (its own addon, Olympus_Link) DA DB DC DE DK DR DV DW
 --   Authority H2 H3 | FederationMembership FM (direct roster witnesses)
 --   FederationAuthority F8 (private scoped decisions, grants and revocations; the older fee type belongs to Dues)
+--   RelaySteward SW (1.6.5: a region's relay list, signed by its relay steward; its time and an ask, whispered)
 --   GuildCharter GC (master's public card), QC (outsider's bounded ask), QD (corroborated Join card)
 --   OfficerMuster OM (bounded, zone-only officer gathering, logged)
 --   Other 1.1 work: Recruit J1 J3 JD (guild-only decline hints) | RecruitHandoff J4 | GuildCharter recruiting help J5 | Alts AL | Filter BW | Dues FA FB FC FD FQ FS FU

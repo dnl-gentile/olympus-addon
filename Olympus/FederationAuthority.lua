@@ -73,6 +73,10 @@ local function Rate(key, maximum, window)
 	return true
 end
 local function Role(role, name, guild)
+	-- (1.6.5, issue #116) The relay steward: the author's certificate alone makes one, for its
+	-- region, ruleset and faction (the scope); it signs that scope's relay list (RelaySteward.lua)
+	-- and nothing else. No guild: a standing role, like the Treasurer's.
+	if role == "relays" then return guild == "-" end
 	if role == "council" then return ns.IsHighCouncillor(name) == true or ns.IsAuthorName(name) == true end
 	if role == "treasurer" then
 		local names, signed = ns.TreasurerPins()
@@ -129,6 +133,24 @@ Certificate = function(wire, at, depth)
 	return { issuer = name, guild = guild, role = "operator", issued = issued, expires = expires, key = key, scope = scope, id = hash }
 end
 A.Certificate = Certificate
+-- (1.6.5) For RelaySteward.lua: our scope ("EU:ForeverPvE:Alliance"), whether a certificate (its
+-- SHA-256, as Certificate returns it) was revoked, and our own live certificate of a role.
+A.Scope = function() return (Scope()) end
+function A.Revoked(id)
+	local s = Store()
+	return type(id) ~= "string" or not s or s.revocations[id] ~= nil
+end
+function A.OwnCertificate(role)
+	local s = Store()
+	local _, key = ns.Debts.MyKey()
+	if not s or not key then return nil end
+	local now = Clock()
+	for _, wire in pairs(s.certificates) do
+		local cert = Certificate(wire, now)
+		if cert and cert.role == role and Same(cert.issuer, ns.me) and cert.key == key then return wire, cert end
+	end
+	return nil
+end
 
 function A.ImportCertificate(wire)
 	local s, now = Store(), Clock()
@@ -470,6 +492,8 @@ function A.Slash(rest)
 		if text then ns.UI.ShowCopy(ns.L.FEDERATION_KEY_TITLE, text) else ns.Print(ns.L.FEDERATION_KEY_UNAVAILABLE) end
 	elseif rest == "certificate" then ns.Dialog.Show("OLYMPUS_FEDERATION_CERTIFICATE")
 	elseif rest == "sync" then ns.Print(A.Sync() and ns.L.FEDERATION_SYNC_STARTED or ns.L.FEDERATION_SYNC_WAIT)
+	elseif type(rest) == "string" and (rest == "relays" or rest:match("^relays ")) and ns.RelaySteward then
+		ns.RelaySteward.Slash(rest:match("^relays%s*(.-)%s*$"))
 	else ns.Print(ns.L.FEDERATION_KEY_HELP) end
 end
 
@@ -480,6 +504,10 @@ StaticPopupDialogs.OLYMPUS_FEDERATION_CERTIFICATE = {
 		if not ns.Gate.Allowed("popup-focus") then return end
 		local box = frame.editBox or frame.EditBox
 		local text = box and box:GetText()
+		-- (1.6.5) A relay steward's signed list may be pasted here too: checked off the frame, it says
+		-- itself whether it was taken (RelaySteward.Take).
+		local steward = ns.RelaySteward
+		if text and steward and steward.Looks(text) then steward.Take(text) return end
 		local ok = text and (A.ImportCertificate(text) or A.ImportRevocation(text))
 		ns.Print(ok and ns.L.FEDERATION_CERTIFICATE_ACCEPTED or ns.L.FEDERATION_CERTIFICATE_REFUSED)
 	end,

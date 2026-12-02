@@ -122,6 +122,16 @@ Relay.LAUNCH_PINS = { ForeverPvE = { "Developus Olympicus", "Asmongold Thereal" 
 -- (1.5.4) The above are Alliance characters: a Horde client's launch pins, by family, go here once
 -- Horde ones exist (a whisper to an Alliance name never arrives on the Horde). None yet.
 Relay.LAUNCH_PINS_HORDE = {}
+-- (1.6.5, issue #116) The launch pins above are North American characters. A whisper never crosses a
+-- region: an EU client whispered them, never reached them, and left each out DEAD_FOR. The region a
+-- Forever realm is in, by its code (CAMWOW<code>...): a name of a known region other than ours is no
+-- relay here. An unknown code, or a realm off Forever (the beta), is never left out.
+Relay.REGIONS = { US = "NA", EU = "EU" }
+Relay.LAUNCH_PINS_REGION = "NA"
+function Relay.RegionOf(realm)
+	local code = type(realm) == "string" and realm:match("^CAMWOW(%u%u)%d") or nil
+	return code and Relay.REGIONS[code] or nil
+end
 -- (1.5.0) Words every client says on the channel on its own clock (the channel's hello H3, the
 -- census ask Q1, the lists' ask HQ, positions P1, the Wanted list's ask W4, verification asks GV)
 -- are heard by the relay and answered from there, but never fanned out: with 46 guilds registered
@@ -298,12 +308,22 @@ end
 -- confirmed in game). The council's list names no side (every councillor is Alliance), the code's Treasurer
 -- and the launch pins are Alliance characters: an Alliance client's names are as they were.
 -- (1.5.5) signedOnly: the Treasurer's pins only where the signed list names them (Relay.IsSignedRelay).
+-- (1.6.5, issue #116) The relay steward's list for our region, ruleset and side first (RelaySteward.lua:
+-- the author's certificate names the steward, the steward signs the list; signed, so signedOnly takes
+-- it). A name of another region than ours is left out (Relay.RegionOf: the pins carry their realm, the
+-- King his). The council's names carry no realm: they count where its list names realms of our region,
+-- or, naming none, where the launch was (LAUNCH_PINS_REGION: its councillors are characters there).
 function Relay.Names(withSelf, signedOnly)
 	local out, set = {}, {}
 	local mine = ns.ShortName(ns.me or ""):lower()
 	local horde = ns.faction == "Horde"
+	local here = Relay.RegionOf(ns.realm)
+	local function Elsewhere(realm)
+		local region = Relay.RegionOf(realm)
+		return here ~= nil and region ~= nil and region ~= here
+	end
 	local function Add(n)
-		if type(n) ~= "string" or n == "" then return end
+		if type(n) ~= "string" or n == "" or Elsewhere(ns.RealmOf(n)) then return end
 		local short = ns.ShortName(n)
 		local key = short:lower()
 		if key == "" or set[key] or (not withSelf and key == mine) then return end
@@ -311,8 +331,20 @@ function Relay.Names(withSelf, signedOnly)
 		set[key] = true
 		out[#out + 1] = short
 	end
+	local S = ns.RelaySteward
+	local steward = type(S) == "table" and type(S.Names) == "function" and S.Names() or {}
+	for _, name in ipairs(steward) do Add(name) end
 	local c = ns.rdb and ns.rdb.council
-	if not horde and type(c) == "table" and type(c.names) == "table" then
+	local councilHere = true
+	if here and type(c) == "table" then
+		local named, ours = false, false
+		for realm in tostring(c.realm or ""):gmatch("[^+]+") do
+			local region = Relay.RegionOf(realm)
+			if region then named, ours = true, ours or region == here end
+		end
+		councilHere = ours or (not named and Relay.LAUNCH_PINS_REGION == here)
+	end
+	if not horde and councilHere and type(c) == "table" and type(c.names) == "table" then
 		local list = {}
 		for _, name in pairs(c.names) do list[#list + 1] = name end
 		table.sort(list)
@@ -323,11 +355,11 @@ function Relay.Names(withSelf, signedOnly)
 	elseif ns.AuthorCharacters then
 		for _, n in ipairs((ns.AuthorCharacters())) do Add(n) end
 	end
-	if ns.KingCharacter then Add(ns.KingCharacter()) end
+	if ns.KingCharacter and not (ns.KingRealm and Elsewhere(ns.KingRealm())) then Add(ns.KingCharacter()) end
 	-- (1.4.6) A client with no signed list yet (a guild nobody handed it to) must still find a
 	-- relay to get it from: the launch's author and King, by code, on their Forever family alone.
 	local family = ns.ForeverFamily and ns.ForeverFamily(ns.realm)
-	if family then
+	if family and not (here and Relay.LAUNCH_PINS_REGION and here ~= Relay.LAUNCH_PINS_REGION) then
 		local pins = horde and Relay.LAUNCH_PINS_HORDE or Relay.LAUNCH_PINS
 		for _, p in ipairs(type(pins) == "table" and pins[family] or {}) do Add(p) end
 	end
@@ -2878,6 +2910,8 @@ function Relay.HandleIn(dist, sender, text)
 	end
 	local now = Now()
 	Heard(body == "RP~" and "RP" or (body:sub(1, 3) == "RR~" and "RR") or "RL", sender, body, now) -- (1.5.4)
+	-- (1.6.5) A reporter registering: told the time of the relay steward's list we hold (RelaySteward.Offer).
+	if body:sub(1, 3) == "RR~" and type(ns.RelaySteward) == "table" and ns.RelaySteward.Offer then ns.RelaySteward.Offer(sender) end
 	if body == "RP~" then
 		if ns.FullName(sender) ~= ns.me then Acknowledge(sender, now) end
 		return true

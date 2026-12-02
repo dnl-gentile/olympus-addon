@@ -83,6 +83,7 @@ Roster.lua
 Comm.lua
 FederationMembership.lua
 FederationAuthority.lua
+RelaySteward.lua
 Relay.lua
 RelayTree.lua
 RelayFallback.lua

@@ -66848,6 +66848,9 @@ assert(loadfile(ROOT .. "tests/federation-shared-tools.lua"))(ns, test, eq,
 	{ WithBoard = WithBoard, WithHop = WithHop, AsSoldier = AsSoldier, ADDON_DIR = ADDON_DIR, ROOT = ROOT })
 assert(loadfile(ROOT .. "tests/federation-authority.lua"))(ns, test, eq,
 	{ ADDON_DIR = ADDON_DIR, ROOT = ROOT, FreshComm = FreshComm })
+-- 1.6.5 (issue #116): the relay steward, a region's relay list signed in that region (tests/relay-steward.lua).
+assert(loadfile(ROOT .. "tests/relay-steward.lua"))(ns, test, eq,
+	{ ADDON_DIR = ADDON_DIR, ROOT = ROOT, RelayWorld = Harness.RelayWorld })
 
 print(("\n%d passed, %d failed"):format(passed, failed))
 if passed + failed == 0 then
