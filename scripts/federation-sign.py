@@ -4,6 +4,8 @@
 Operators export /oly federation key. Review the exact native identity and role,
 then sign a JSON file with request, role, guild, issued and expires. The private
 author key stays in the same local key store used by council-sign.py.
+A relay steward ("relays", guild "-") then signs the relay list of the certificate's
+region, ruleset and faction in the game (/oly federation relays sign).
 """
 import argparse
 import base64
@@ -57,12 +59,14 @@ def certificate_body(data):
         fail("character realm and certificate scope differ")
     canonical64(pk)
     role, guild = data.get("role"), data.get("guild")
-    if role not in ("council", "treasurer", "operator"):
-        fail("role must be council, treasurer or operator")
+    if role not in ("council", "treasurer", "operator", "relays"):
+        fail("role must be council, treasurer, operator or relays")
     if not isinstance(guild, str) or not guild or guild.strip() != guild or len(guild.encode()) > 72 or re.search(r"[~|\x00-\x1f\x7f]", guild):
         fail("guild must be an exact guild name or '-' for a standing signed role")
     if role == "operator" and guild == "-":
         fail("an operator grant is confined to one guild")
+    if role == "relays" and guild != "-":
+        fail("a relay steward is a standing role: guild must be '-'")
     issued, expires = timestamps(data)
     return "~".join(map(str, ("FK1", scope, name, guild, role, issued, expires, pk)))
 

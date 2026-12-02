@@ -56,6 +56,46 @@ own-guild roster overrides the grant, and short expiry/revocation bounds remote 
 Direct author-issued operator certificates are explicit guild-only authority grants;
 use short reviewed intervals and revoke them when the working GM changes.
 
+## Relay steward (issue #116)
+
+Every relay the code and the signed council list name is a North American character,
+and a whisper never crosses regions, so EU clients had no reachable relay. A `relays`
+certificate lets one character of a region, ruleset and faction sign that scope's relay
+list in the game, without the author signing each change:
+
+```json
+{
+  "request": "FKQ1~EU:ForeverPvP:Alliance~Iron Gate-CAMWOWEU1Realm1PvP~PUBLIC_KEY_FROM_THE_REQUEST",
+  "role": "relays",
+  "guild": "-",
+  "issued": 1795000000,
+  "expires": 1797592000
+}
+```
+
+The role is standing (`guild` must be `-`) and needs no existing council or Treasurer
+title, since the author's signature is the whole grant; the 31-day limit and revocation
+apply as for every certificate. The steward imports it with `/oly federation certificate`
+and signs the list with `/oly federation relays sign First Surname, First Surname, ...`
+(at most 16 names). The signed list is
+`RS1~<scope>~<time>~<names>~<certificate>~<signature>`: clients check the author's
+certificate (role `relays`, same scope, live when signed and now, not revoked) and the
+steward's Ed25519 signature, keep the newest list of their own scope, and stop using it
+when its certificate expires or is revoked. Another region's or faction's list is never
+taken.
+
+It travels as `SW~<list>` over GUILD and the channel now and then, and relays and
+provisional relays tell each registering reporter its time once a day (`SW~N~<time>`,
+answered `SW~Q` only by someone told). `/oly federation relays copy` shows the signed text
+for pasting into the certificate box in a guild that has no copy yet;
+`/oly federation relays` shows the list held.
+
+`Relay.Names` takes the steward's names first and now leaves out names of a known other
+region (`Relay.RegionOf`: `CAMWOWUS` is North America, `CAMWOWEU` is EU; other codes are
+never left out). The launch pins are North American, and the council's names, which carry
+no realm, count only where its list names realms of the client's region or, naming none,
+in North America. North American clients' relays are unchanged.
+
 ## Decision lifetime and review choices
 
 FA1 decisions are signed, scoped, at most seven days long, and **never outlive their

@@ -65,8 +65,11 @@ alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'
 noncanonical = pk[:-1] + alphabet[alphabet.index(pk[-1]) | 1]
 cases['noncanonical-pubkey'] = dict(valid, request=request[:-len(pk)] + noncanonical)
 cases['padded-pubkey'] = dict(valid, request=request + '=')
+cases['relays-in-a-guild'] = dict(valid, role='relays', guild='Olympus Azure')  # (1.6.5: the relay steward is a standing role)
 for label, value in cases.items():
     invoke(label, value)
+invoke('relays', dict(valid, role='relays'), accepted=True)
+assert '~-~relays~' in (scratch / 'relays.txt').read_text()
 
 certificate = (scratch / 'valid.txt').read_text()
 revoke = dict(scope='US:ForeverPvE:Alliance', issued=now, certificate=hashlib.sha256(certificate.encode()).hexdigest())
@@ -80,7 +83,7 @@ key = json.loads((scratch / 'disposable-key.json').read_text())
 (scratch / 'public-key.lua').write_text('return { n=%s, mu=%s, k=%d }\n' % (json.dumps(key['n']), json.dumps(key['mu']), key['k']))
 assert (scratch / 'disposable-key.json').read_bytes() == (scratch / 'key-before.json').read_bytes()
 assert os.stat(scratch / 'disposable-key.json').st_mode & 0o077 == 0
-print('federation authority signer: 1 valid grant, 17 invalid grants and 3 invalid revocations checked; key unchanged')
+print('federation authority signer: 2 valid grants, 18 invalid grants and 3 invalid revocations checked; key unchanged')
 PY
 
 cmp "$authority_scratch/key-before.json" "$OLYMPUS_COUNCIL_KEY"

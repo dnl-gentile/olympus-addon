@@ -537,6 +537,9 @@ local function Register(sender, rest, now)
 	if not registrants[key] or registrants[key].name ~= who then ns.Log("relay: %s registered with this provisional relay by %s", guild, tostring(sender)) end
 	registrants[key] = { name = who, guild = guild, t = now }
 	stats.registered = stats.registered + 1
+	-- (1.6.5) Told the time of the relay steward's list we hold (RelaySteward.Offer): a provisional relay
+	-- serves guilds no signed relay reaches, so this is how they get their region's relays.
+	if type(ns.RelaySteward) == "table" and ns.RelaySteward.Offer then ns.RelaySteward.Offer(who) end
 	return true
 end
 
