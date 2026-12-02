@@ -2095,6 +2095,126 @@ local function InClick(C, fn)
 	if not ok then error(err, 0) end
 end
 
+test("council bulletin: census cards, narrow layout, event planning and both input transitions", function()
+	local C, ns = Session(true)
+	GP.Covers("council-bulletin")
+	assert(ns.UI.SelectTab("census"))
+	local main = assert(Main(C))
+	main.docked = false
+	main.rect = { 475, 0, 480, 500 }
+	ns.UI.Refresh()
+	local frame = assert(main.councilBulletin, "room beside the census")
+	eq(frame:GetPoint(), "TOPRIGHT")
+	eq(frame.bodies[1]:GetText(), ns.L.COUNCIL_NO_URGENT)
+	eq(frame.bodies[2]:GetText(), ns.L.COUNCIL_NO_EDICT)
+	eq(frame.bodies[3]:GetText(), ns.L.COUNCIL_NO_NEWS)
+	ns.Decree.Preview("ROYAL")
+	eq(ns.CouncilBulletin.Content().edict, nil, "a local preview is not a council post")
+	C.Click(frame.CloseButton)
+	eq(frame:IsShown(), false)
+	eq(ns.db.councilBulletinClosed, true)
+	main.rect[1] = 45
+	local reopen = assert(ns.CouncilBulletin.Refresh(main, true))
+	InClick(C, reopen.onClick)
+	eq(frame:IsShown(), true)
+	eq(frame:GetPoint(), "TOP", "opens within the census at the left edge")
+	main:SetHeight(260)
+	ns.UI.Refresh()
+	assert(frame:GetScale() * frame:GetHeight() <= 244, "short viewport fits all three cards and Events")
+	main:SetHeight(500)
+	for _, pad in ipairs({ false, true }) do
+		C.Switch(pad); C.Advance(0.1)
+		ns.UI.Refresh()
+		eq(frame:IsShown(), true)
+	end
+	C.Click(frame.events)
+	eq(main.tab, "decrees")
+	eq(ns.Views.DecreePageShown(), "councilevents")
+	eq(frame:IsShown(), false)
+	local planner = false
+	for _, row in ipairs(ns.Views.Build("decrees")) do
+		if row.text and row.text:find(ns.L.WEEK_SET_ARMY, 1, true) then planner = true end
+	end
+	eq(planner, ns.King.CanAgenda("army") == true, "uses the agenda's authority")
+	Check(C.ledger, "council bulletin")
+	NoErrors(C, "council bulletin")
+end)
+
+test("council bulletin: royal news, urgent notices, scope, hidden words and expiry", function()
+	local C, ns = Session(false)
+	ns.rdb.council = { names = { [ns.ShortName(ns.me):lower()] = ns.ShortName(ns.me) }, realm = ns.realm }
+	eq(ns.Decree.Scope("ROYAL"), "army")
+	for _, post in ipairs({ { "edict", "Bring supplies" }, { "urgent", "[Urgent] Maintenance at eight" },
+		{ "news", "[News] Guild guide available" } }) do
+		C.now = C.now + 120
+		ns.Decree.Send("ROYAL", post[2])
+		local text = assert(ns.CouncilBulletin.Content()[post[1]], post[1])
+		assert(text:find(post[2]:gsub("^%[%a+%] ", ""), 1, true))
+	end
+	local d = ns.Decree.Active()[1]
+	d.hidden = true
+	local cards = ns.CouncilBulletin.Content()
+	assert(cards.news:find(ns.L.FILTER_WORDS_HIDDEN_SHORT, 1, true))
+	assert(not cards.news:find("guide", 1, true))
+	d.scope, d.guild = "guild", "Another guild"
+	eq(ns.CouncilBulletin.Content().news, nil, "changing guild drops its private bulletin")
+	C.now = C.now + 3601
+	cards = ns.CouncilBulletin.Content()
+	eq(cards.urgent, nil); eq(cards.edict, nil)
+	NoErrors(C, "council bulletin")
+end)
+
+test("council bulletin: guild planning opens the shared entry, scopes it and removes stale news", function()
+	local C, ns = Session(false)
+	C.units.player.rank, C.units.player.rankIndex = "Guild Master", 0
+	assert(ns.King.CanAgenda("guild"))
+	assert(ns.Week.SetEntry("30 Drill in the yard", "guild"))
+	local entry = assert(ns.Week.Entries()[1])
+	local function News() return ns.CouncilBulletin.Content().news end
+	assert(News():find(entry.title, 1, true))
+	ns.Views.ShowDecreePage("councilevents")
+	local found, cancel = false, nil
+	for _, row in ipairs(ns.Views.Build("decrees")) do
+		if row.text and row.text:find(entry.title, 1, true) then found = true end
+		if row.text and row.text:find(ns.L.WEEK_CANCEL, 1, true) then cancel = row.onClick end
+	end
+	assert(cancel, "existing cancellation action")
+	eq(found, true, "same event on the planning page")
+	local own = C.units.player.guild
+	C.units.player.guild = "Olympus IV"
+	eq(News(), nil, "guild-only planning never leaves its guild")
+	C.units.player.guild = own
+	assert(News():find(entry.title, 1, true))
+	C.now = C.now + 11
+	assert(ns.Week.SetEntry("1 First inspection", "guild"))
+	C.now = C.now + 11
+	assert(ns.Week.SetEntry("1 Second inspection", "guild"))
+	C.now = C.now + 61
+	local upcoming = News()
+	assert(upcoming:find(entry.title, 1, true), "two past entries cannot displace the upcoming one")
+	assert(not upcoming:find("inspection", 1, true))
+	C.now = entry.at + 1
+	eq(News(), nil, "the news preview shows upcoming entries")
+	InClick(C, cancel)
+	eq(ns.Week.Entry(entry.id), nil, "planner action removes the shared event")
+	NoErrors(C, "council bulletin guild planning")
+end)
+
+test("council bulletin: a received decree disappears when its issuer goes net-off", function()
+	local C, ns = Session(false)
+	local me = ns.ShortName(ns.me)
+	ns.rdb.council = { names = { scribe = "Scribe", [me:lower()] = me }, realm = ns.realm }
+	local sender = "Scribe-" .. ns.realm
+	local word = ns.Codec.EncodeDecree("ROYAL", 1, 0.4, 0.5, "Olympus II", 3, "[News] New guide")
+	assert(ns.Comm.Inject("CHANNEL", sender, word, true))
+	assert(ns.CouncilBulletin.Content().news)
+	eq(ns.Decree.Active()[1].issuer, sender, "server-stamped sender kept for later moderation checks")
+	ns.rdb.council.names.scribe = nil
+	assert(ns.Moderation.Set("c", sender, true, "moderation test"))
+	eq(ns.CouncilBulletin.Content().news, nil, "a later moderation decision hides an admitted decree")
+	NoErrors(C, "council bulletin net-off")
+end)
+
 test("gamepad decree map shortcut: editors alone, live permissions, combat and both input styles", function()
 	for _, initialPad in ipairs({ false, true }) do
 		local C, ns = Session(initialPad)

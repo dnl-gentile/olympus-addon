@@ -248,7 +248,7 @@ function Decree.Send(kind, text)
 		nil, { owner = Decree, guard = function()
 			return ns.IsMember() and Decree.Scope(kind) == scope and (not own or GetGuildInfo("player") == guild)
 		end })
-	local d = { kind = kind, scope = own, mapID = mapID, x = x, y = y, guild = guild, rank = rank, text = text or "", sender = ns.DisplayName(ns.me), t = now }
+	local d = { kind = kind, scope = own, mapID = mapID, x = x, y = y, guild = guild, rank = rank, text = text or "", issuer = ns.me, sender = ns.DisplayName(ns.me), t = now }
 	-- 1.1 (#12): our own decree never comes back to us: in our log as we send it.
 	ns.Chronicle.Add("decree", ns.me, Label(d) .. " " .. ns.Zones.NameForKey("m" .. mapID), { words = text })
 	Show(d, true)
@@ -300,7 +300,7 @@ end
 function Decree.Preview(kind)
 	local mapID, x, y = Where()
 	if not mapID then return end
-	Show({ kind = kind, scope = Decree.Scope(kind) == "guild" and "guild" or nil, mapID = mapID, x = x, y = y,
+	Show({ kind = kind, preview = true, scope = Decree.Scope(kind) == "guild" and "guild" or nil, mapID = mapID, x = x, y = y,
 		guild = GetGuildInfo("player") or "Olympus", rank = 0, text = L.DECREE_PREVIEW_TEXT, sender = ns.DisplayName(ns.me), t = ns.Now() }, true)
 end
 
@@ -448,7 +448,7 @@ ns.Comm.Handle("D1", function(dist, sender, text)
 		ns.Log("decree from %s shown without its text: not sent with the logged API", sender)
 		d.text = ""
 	end
-	d.sender, d.t = ns.DisplayName(sender), now
+	d.issuer, d.sender, d.t = sender, ns.DisplayName(sender), now
 	-- 1.1 (#31): its words hidden when the player's block terms hit them (Filter.lua).
 	local F = ns.Filter
 	if d.text ~= "" and F and not F.missing and F.Hides(d.text) then d.hidden = true end
