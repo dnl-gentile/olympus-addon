@@ -607,6 +607,7 @@ local function Bar()
 	bar.king = B(80, L.ARENA_SIM_KING, function() ArenaUI.simKing = not ArenaUI.simKing Sim.Refresh() end)
 	bar.pad = B(80, L.ARENA_SIM_GAMEPAD, function() ArenaUI.simGamepad = not ArenaUI.simGamepad Sim.Refresh() end)
 	bar.exit = B(60, L.ARENA_SIM_EXIT, function() Sim.Stop() end)
+	if ns.LayoutStudio then ns.LayoutStudio.Root("window.OlympusArenaSimBar", bar, "Arena simulation controls") end
 	return bar
 end
 function Sim.Refresh()

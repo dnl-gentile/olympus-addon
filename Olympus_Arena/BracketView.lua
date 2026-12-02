@@ -236,8 +236,7 @@ local function Line(frame, d, n, x, y, w, h, lit)
 end
 
 -- Draws the bracket of tournament `tid` on `frame` (size "pane"|"large", half "L"|"R").
-function Bracket.Draw(frame, tid, size, half)
-	if not frame then return nil end
+local function DrawBracket(frame, tid, size, half)
 	local view = Data.Tourney(tid)
 	local n = type(view) == "table" and (tonumber(view.size) or (view.entrants and #view.entrants)) or nil
 	local layout = n and Bracket.Layout(n, size, half)
@@ -372,6 +371,11 @@ function Bracket.Draw(frame, tid, size, half)
 	return layout
 end
 
+function Bracket.Draw(frame, tid, size, half)
+	if not frame then return nil end
+	return Kit.LayoutPass(rawget(frame, "layoutStudioRootId"), DrawBracket, frame, tid, size, half)
+end
+
 -- The promoter of a tournament advances it from the bracket.
 function ArenaUI.MayAdvance(tid)
 	local view = Data.Tourney(tid)
@@ -415,6 +419,7 @@ function Bracket.Open(tid)
 		-- (1000 x 620: the columns fit inside, under the title, 20 px in.)
 		window = Kit.Frame("OlympusArenaBracket", 1000, 620, { title = L.ARENA_BRACKET, point = { "CENTER", 0, 0 } })
 		window.body = CreateFrame("Frame", nil, window)
+		Kit.BindLayoutChild(window, window.body, "body", "Bracket content")
 		window.body:SetPoint("TOPLEFT", 20, -56)
 		window.body:SetSize(960, 500)
 		window.half = "L"

@@ -66836,6 +66836,9 @@ assert(loadfile(ROOT .. "tests/recruit-revoked-destinations.lua"))(ns, test, eq)
 print("tests/king-census-layout.lua")
 assert(loadfile(ROOT .. "tests/king-census-layout.lua"))(ns, test, eq, { WithThrone = WithThrone, AsKing = AsKing, AsSoldier = AsSoldier })
 
+print("tests/layout-studio.lua")
+assert(loadfile(ROOT .. "tests/layout-studio.lua"))(test, eq, ROOT)
+
 -- 1.1.5: the gamepad pass (tests/gamepad.lua): whole sessions with Blizzard's gamepad UI simulated, in
 -- a model of Forever's client of their own, from a gamepad login and across switches both ways.
 do

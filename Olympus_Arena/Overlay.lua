@@ -278,11 +278,11 @@ local function Build()
 	f:SetScript("OnHide", function() ns.Arena.Involve("overlay", false) end)
 	ns.On("ARENA_CHANGED", function() if f:IsShown() then ns.SafeCall("arena overlay", Overlay.Refresh) end end)
 	pinned = Settings().mode
+	if ns.LayoutStudio then ns.LayoutStudio.Root("window.OlympusArenaOverlay", f, "Arena overlay") end
 	return f
 end
 
-function Overlay.Refresh()
-	if not f then return nil end
+local function DrawOverlay()
 	local m = Overlay.Model(rawget(f, "id"), pinned)
 	Overlay.lastModel = m
 	f.big:SetText(m.big or "")
@@ -313,6 +313,10 @@ function Overlay.Refresh()
 		f.bracket:Hide()
 	end
 	return m
+end
+
+function Overlay.Refresh()
+	if f then return Kit.LayoutPass("window.OlympusArenaOverlay", DrawOverlay) end
 end
 
 -- Opens it on an event (the one that matters now by default).

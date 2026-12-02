@@ -140,4 +140,9 @@ if [ -f scripts/make-farkle-art.py ]; then
 	fi
 fi
 
+if [ -f tools/fxlab/tests/run.lua ]; then
+	printf 'Checking the standalone FX Lab panel designer...\n'
+	luajit tools/fxlab/tests/run.lua
+fi
+
 printf 'All repository checks passed.\n'

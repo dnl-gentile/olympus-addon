@@ -69,7 +69,11 @@ local designs = {
 	{ "news", "COUNCIL_NEWS", "COUNCIL_NO_NEWS", "INV_Scroll_04", 0.15, 0.105, 0.055 },
 }
 
-local function MakeCard(frame, design) -- gp:council-bulletin
+local function BulletinId(main)
+	return "window.councilBulletin." .. (main.style or "default")
+end
+
+local function MakeCard(frame, design, rootId) -- gp:council-bulletin
 	if not ns.Gate.Allowed("council-bulletin") then return end
 	local card = CreateFrame("Frame", nil, frame)
 	local rim = card:CreateTexture(nil, "BACKGROUND")
@@ -108,6 +112,13 @@ local function MakeCard(frame, design) -- gp:council-bulletin
 	body:SetPoint("TOPLEFT", 10, -31)
 	body:SetJustifyH(design[1] == "urgent" and "CENTER" or "LEFT")
 	body:SetJustifyV("TOP")
+	if ns.LayoutStudio then
+		local id = rootId .. "." .. design[1]
+		ns.LayoutStudio.Bind(id, card, { parentId = rootId, label = design[1] })
+		for role, widget in pairs({ border = rim, ground = ground, paper = paper, icon = icon, title = title, body = body }) do
+			ns.LayoutStudio.Bind(id .. "." .. role, widget, { parentId = id, label = role })
+		end
+	end
 	return body
 end
 
@@ -116,8 +127,9 @@ local function CreateBulletin(main) -- gp:council-bulletin
 	local frame = ns.Window(nil, main, { title = L.COUNCIL_BULLETIN, escape = false })
 	frame:EnableMouse(true)
 	ns.SetWindowLevel(frame, main:GetFrameLevel() + 20)
+	local rootId = BulletinId(main)
 	frame.bodies = {}
-	for i, design in ipairs(designs) do frame.bodies[i] = MakeCard(frame, design) end
+	for i, design in ipairs(designs) do frame.bodies[i] = MakeCard(frame, design, rootId) end
 	local events = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
 	events:SetPoint("BOTTOMLEFT", 13, 10)
 	events:SetPoint("BOTTOMRIGHT", -13, 10)
@@ -138,7 +150,38 @@ local function CreateBulletin(main) -- gp:council-bulletin
 	end
 	-- BasicFrameTemplateWithInset clients can have a different close-button script.
 	if frame.CloseButton then frame.CloseButton:SetScript("OnClick", frame.onCloseCallback) end
+	if ns.LayoutStudio then
+		ns.LayoutStudio.Bind(rootId .. ".events", events, { parentId = rootId, label = "Events" })
+		ns.LayoutStudio.Root(rootId, frame, "Council bulletin (" .. (main.style or "default") .. ")")
+	end
 	return frame
+end
+
+local function DrawBulletin(frame, main, room, side) -- gp:council-bulletin
+	if not ns.Gate.Allowed("council-bulletin") then return end
+	local width = math.min(342, side and room or math.max(250, main:GetWidth() - 16))
+	frame:SetWidth(width)
+	frame:ClearAllPoints()
+	if side then frame:SetPoint("TOPRIGHT", main, "TOPLEFT", -48, 0)
+	else frame:SetPoint("TOP", main, "TOP", 0, -12) end
+	local content = Bulletin.Content()
+	local top = 31
+	for i, design in ipairs(designs) do
+		local body = frame.bodies[i]
+		local card = body:GetParent()
+		card:ClearAllPoints()
+		card:SetPoint("TOPLEFT", 12, -top)
+		card:SetWidth(width - 24)
+		body:SetWidth(width - (design[1] == "edict" and 80 or 44))
+		body:SetText(content[design[1]] or L[design[3]])
+		local height = math.max(70, math.ceil(body:GetStringHeight() or 0) + 39)
+		card:SetHeight(height)
+		top = top + height + 5
+	end
+	local height = top + 35
+	frame:SetHeight(height)
+	frame:SetScale(math.min(1, (main:GetHeight() - 16) / height, (main:GetWidth() - 8) / width))
+	frame:Show()
 end
 
 -- Leave a clear strip for the main window's left tab rail. At a screen edge or
@@ -163,27 +206,11 @@ function Bulletin.Refresh(main, eligible) -- gp:council-bulletin
 		end }
 	end
 	if not frame then frame = CreateBulletin(main); main.councilBulletin = frame end
-	local width = math.min(342, side and room or math.max(250, main:GetWidth() - 16))
-	frame:SetWidth(width)
-	frame:ClearAllPoints()
-	if side then frame:SetPoint("TOPRIGHT", main, "TOPLEFT", -48, 0)
-	else frame:SetPoint("TOP", main, "TOP", 0, -12) end
-	local content = Bulletin.Content()
-	local top = 31
-	for i, design in ipairs(designs) do
-		local body = frame.bodies[i]
-		local card = body:GetParent()
-		card:ClearAllPoints()
-		card:SetPoint("TOPLEFT", 12, -top)
-		card:SetWidth(width - 24)
-		body:SetWidth(width - (design[1] == "edict" and 80 or 44))
-		body:SetText(content[design[1]] or L[design[3]])
-		local height = math.max(70, math.ceil(body:GetStringHeight() or 0) + 39)
-		card:SetHeight(height)
-		top = top + height + 5
-	end
-	local height = top + 35
-	frame:SetHeight(height)
-	frame:SetScale(math.min(1, (main:GetHeight() - 16) / height, (main:GetWidth() - 8) / width))
-	frame:Show()
+	local studio = ns.LayoutStudio
+	if not studio then return DrawBulletin(frame, main, room, side) end
+	local rootId = BulletinId(main)
+	studio.BeforeLayout(rootId)
+	local ok, err = pcall(DrawBulletin, frame, main, room, side)
+	studio.AfterLayout(rootId)
+	if not ok then error(err, 0) end
 end

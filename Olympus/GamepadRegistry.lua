@@ -62,6 +62,9 @@ ns.GAMEPAD_CHECKED_BUILD = 70790
 local APPROVED = "the author, 2026-10-04"
 
 ns.GAMEPAD = {
+	{ id = "layout-studio", kind = "layout", files = { "LayoutStudio.lua" },
+		guard = "gate", toPad = "park", toMouse = "on", safe = "off",
+		why = "Local presentation overrides for Olympus windows. Mouse mode restores committed layouts. Gamepad mode releases drafts and restores the original frame state." },
 	{ id = "innkeeper-gossip", kind = "frame-child", files = { "InnkeeperGossip.lua" },
 		guard = "gate", toPad = "reload", toMouse = "install", safe = "off",
 		why = "An opt-in Bones row and local dialogue inside a capability-checked unprotected NPC panel; mouse only. A switch restores geometry and hides the addon choices, but native font registration and ScrollBox calls retain taint until reload. Missing native capabilities retain the Olympus dialogue." },

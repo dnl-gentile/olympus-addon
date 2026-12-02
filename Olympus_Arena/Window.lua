@@ -307,9 +307,7 @@ function ArenaUI.Menu(owner, items) -- gp:player-menu
 	return false
 end
 
-local function Build()
-	if f then return f end
-	f = PanelTemplate()
+local function ConfigureWindow()
 	ArenaUI.frame = f
 	f:SetSize(ArenaUI.W, ArenaUI.H)
 	f:SetFrameStrata("MEDIUM")
@@ -354,12 +352,14 @@ local function Build()
 	f.statusButton:Hide()
 	-- The body.
 	f.body = CreateFrame("Frame", nil, f)
+	Kit.BindLayoutChild(f, f.body, "body", "Arena body")
 	-- The list panel (the owner's call on build 6): a solid grey block flush with the window, from
 	-- under the tabs down to the games' bar and against its left edge, a clean divider on its right
 	-- where the parchment starts; its rows the Census's ("hd": stripes, the highlight bar, light
 	-- words), 12 px inside it.
 	-- The fixed tabs have a light header; the list beneath keeps the Census's dark marble.
 	f.listPanel = CreateFrame("Frame", nil, f)
+	Kit.BindLayoutChild(f, f.listPanel, "listPanel", "Arena list panel")
 	f.listPanel:SetPoint("TOPLEFT", f, "TOPLEFT", 10, -10)
 	f.listPanel:SetSize(ArenaUI.LIST_W + 6, ArenaUI.FOOT_Y - 10)
 	local header = f.listPanel:CreateTexture(nil, "BACKGROUND", nil, 2)
@@ -460,6 +460,11 @@ local function Build()
 	end
 	f:Hide()
 	return f
+end
+local function Build()
+	if f then return f end
+	f = PanelTemplate()
+	return Kit.LayoutPass("window.OlympusArenaFrame", ConfigureWindow)
 end
 ArenaUI.Build = Build
 
@@ -583,14 +588,14 @@ local function Canvas(key, full)
 		c:SetSize(ArenaUI.DETAIL_W, ArenaUI.BODY_H)
 		c:SetPoint("TOPLEFT", f.body, "TOPLEFT", ArenaUI.LIST_W + 16, 0)
 	end
+	Kit.BindLayoutChild(f.body, c, "pane." .. key, "Arena pane: " .. key)
 	c.key = key
 	f.canvases[key] = c
 	return c
 end
 ArenaUI.Canvas = function(key) return f and f.canvases[key] end
 
-Refresh = function()
-	if not f or not f:IsShown() then return end
+local function DrawWindow()
 	local m = ArenaUI.Model()
 	ArenaUI.lastModel = m
 	if f.money and f.money.Refresh then f.money.Refresh() end
@@ -666,6 +671,10 @@ Refresh = function()
 	f.detailTitle:SetText(m.detailTitle or "")
 	f.detailText:SetText(m.detailText or "")
 	FooterButtons(m)
+end
+Refresh = function()
+	if not f or not f:IsShown() then return end
+	return Kit.LayoutPass("window.OlympusArenaFrame", DrawWindow)
 end
 ArenaUI.Refresh = function() ns.SafeCall("arena window", Refresh) end
 

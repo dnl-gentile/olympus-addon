@@ -314,6 +314,7 @@ local function NewClient(opts)
 					if rawget(w, key) == nil and WIDGET_METHODS[ktype] then
 						local child = NewWidget(ktype, kname and name and kname or nil, w, inherits, blizzard)
 						rawset(child, "path", (name or rawget(w, "path") or kind) .. "." .. key)
+						rawset(child, "parentKey", key)
 						rawset(child, "fromKey", true) -- (named "$parent..." by the client's own template)
 						rawset(w, key, child)
 					end
@@ -339,6 +340,12 @@ local function NewClient(opts)
 		-- Region's documented visibility API is absent on AnimationGroup and Font.
 		return (t == "Region" and self.methods.IsVisible ~= nil) or t == "Object" or (t == "ScriptObject" and self.methods.GetScript ~= nil)
 	end
+	-- Forever 70790 widget documentation (tests/fixtures/forever-api.lua, Frame/Texture/FontString):
+	-- ordinary addon regions expose the anchor and secret-value checks, and can have a parent key.
+	function W:IsAnchoringRestricted() return false end
+	function W:IsAnchoringSecret() return false end
+	function W:HasSecretValues() return false end
+	function W:GetParentKey() return rawget(self, "parentKey") end
 	function W:IsForbidden() return false end
 	function W:IsProtected() return false, false end
 	function W:GetDebugName() return self.name or "?" end
@@ -357,6 +364,7 @@ local function NewClient(opts)
 	function W:GetChildren() return unpack(self.children) end
 	function W:GetNumChildren() return #self.children end
 	function W:GetRegions() return unpack(self.regions) end
+	function W:GetNumRegions() return #self.regions end
 	function W:Show()
 		if self.shown then return end
 		self.shown = true
@@ -482,7 +490,10 @@ local function NewClient(opts)
 	function W:IsTruncated() return false end
 	function W:SetFontObject(font) self.font = font end
 	function W:GetFontObject() return self.font end
-	function W:GetFont() return "Fonts\\FRIZQT__.TTF", 12, "" end
+	function W:GetFont()
+		if self.fontFile then return unpack(self.fontFile) end
+		return "Fonts\\FRIZQT__.TTF", 12, ""
+	end
 	function W:SetFont(path, size, flags) self.fontFile = { path, size, flags } return true end
 	function W:SetTextColor(...) self.textColor = { ... } end
 	function W:GetTextColor() return unpack(self.textColor or { 1, 1, 1, 1 }) end
@@ -502,8 +513,17 @@ local function NewClient(opts)
 	function W:SetColorTexture(...) self.color = { ... } end
 	function W:SetVertexColor(...) self.vertex = { ... } end
 	function W:GetVertexColor() return unpack(self.vertex or { 1, 1, 1, 1 }) end
-	function W:SetTexCoord(...) self.texCoord = { ... } end
-	function W:GetTexCoord() return unpack(self.texCoord or { 0, 1, 0, 1 }) end
+	-- SimpleTextureAPI.GetTexCoord returns UL, LL, UR and LR coordinates, including
+	-- after the four-argument SetTexCoord(left, right, top, bottom) overload.
+	function W:SetTexCoord(...)
+		if select("#", ...) == 4 then
+			local l, r, t, b = ...
+			self.texCoord = { l, t, l, b, r, t, r, b }
+		else
+			self.texCoord = { ... }
+		end
+	end
+	function W:GetTexCoord() return unpack(self.texCoord or { 0, 0, 0, 1, 1, 0, 1, 1 }) end
 	function W:SetDrawLayer(layer, sub) self.layer, self.sublayer = layer, sub end
 	function W:GetDrawLayer() return self.layer or "ARTWORK", self.sublayer or 0 end
 	function W:SetChecked(on) self.checked = on and true or false end
@@ -602,6 +622,7 @@ local function NewClient(opts)
 	function W:SetIgnoreParentAlpha(on) self.ignoreAlpha = on end
 	function W:SetIgnoreParentScale(on) self.ignoreScale = on end
 	function W:SetBlendMode(m) self.blend = m end
+	function W:GetBlendMode() return self.blend or "BLEND" end
 	function W:SetDesaturated(on) self.desaturated = on end
 	function W:SetRotation(r) self.rotation = r end
 	function W:SetHorizTile(on) self.horizTile = on end
@@ -978,7 +999,8 @@ local function World(C, opts)
 					local ok, child = pcall(C.NewWidget, ktype, kname, w, inherits, true)
 					if not ok then child = C.NewWidget(ktype, kname, w, nil, true) end
 					rawset(child, "path", name .. "." .. key)
-					rawset(child, "fromKey", true) -- (named "$parent..." by the client's own XML)
+					rawset(child, "parentKey", key)
+						rawset(child, "fromKey", true) -- (named "$parent..." by the client's own XML)
 					rawset(w, key, child)
 				end
 			end
@@ -7179,6 +7201,37 @@ test("gamepad Forever leftover channel: an older Olympus lane the game joins aft
 	NoErrors(C, "the leftover channel's look")
 	assert(C.channels[ours .. "7"], "never left")
 	GP.Covers("chat-channels")
+end)
+
+test("layout studio gamepad login, switch to mouse, park draft and resume committed profile", function()
+	local C, ns = Session(true)
+	GP.Covers("layout-studio")
+	C.loadedAddOns.OlympusFxLab, C.addOnTitles.OlympusFxLab = true, "Olympus FX Lab"
+	local api = assert(C.env.OlympusAPI.Register("OlympusFxLab"))
+	ns.Consent.Choose("api:olympusfxlab", true)
+	local widget = C.NewWidget("Frame", nil, C.env.UIParent)
+	widget:SetSize(110, 60)
+	widget:SetPoint("CENTER", C.env.UIParent, "CENTER", 0, 0)
+	ns.LayoutStudio.Root("qa.gate", widget, "Studio gate")
+	assert(not api:GetLayoutNodes(), "gamepad login denies scanning")
+	local patch = { { id = "qa.gate", width = 200 } }
+	eq(api:PreviewLayout(patch), false)
+	eq(widget:GetWidth(), 110)
+	C.Switch(false); C.Advance(0.2)
+	assert(api:GetLayoutNodes())
+	assert(api:PreviewLayout(patch))
+	assert(api:CommitLayout())
+	assert(api:PreviewLayout({ { id = "qa.gate", width = 250 } }))
+	eq(widget:GetWidth(), 250)
+	C.Switch(true); C.Advance(0.2)
+	eq(widget:GetWidth(), 110, "park returns mouse edits to the game")
+	assert(not api:GetLayoutNodes(), "no scan during gamepad mode")
+	C.Switch(false); C.Advance(0.2)
+	eq(widget:GetWidth(), 200, "only the committed edit resumes")
+	assert(api:ResetLayout())
+	eq(widget:GetWidth(), 110)
+	Check(C.ledger, "layout studio transitions")
+	NoErrors(C, "layout studio transitions")
 end)
 
 if MODE == "--discover" then

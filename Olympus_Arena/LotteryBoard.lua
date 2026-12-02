@@ -803,6 +803,10 @@ local function BuildGuide()
 	f.ok = Button(f, L.LOTTERY_BOARD_GOT_IT, 140, 32, function() f:Hide() end)
 	f.ok:SetPoint("BOTTOM", 0, 18)
 	GuidePage(1)
+	if ns.LayoutStudio then
+		local id = m.free and "window.OlympusArenaLotteryFreeGuide" or "window.OlympusArenaLotteryGuide"
+		ns.LayoutStudio.Root(id, f, "Lottery guide: " .. mode)
+	end
 	return f
 end
 
@@ -1114,6 +1118,7 @@ local function BuildCard()
 		end)
 		card.buttons[i] = b
 	end
+	if ns.LayoutStudio then ns.LayoutStudio.Root("window.OlympusArenaLotteryResult", card, "Lottery result") end
 	return card
 end
 
@@ -1238,8 +1243,7 @@ local function Tick()
 	Refresh()
 end
 
-Refresh = function()
-	if not board then return end
+local function DrawBoard()
 	local Lt = Lot()
 	local m = ArenaUI.LotteryModel()
 	local was = board.model
@@ -1344,6 +1348,9 @@ Refresh = function()
 	r.note:SetText(note or "")
 	r.preview:SetText(note and "" or (m.bet.preview or ""))
 end
+Refresh = function()
+	if board then return ArenaUI.Kit.LayoutPass("window.OlympusArenaLotteryBoard", DrawBoard) end
+end
 ArenaUI.LotteryRefresh = function() return Refresh() end
 
 local function OnShow()
@@ -1359,7 +1366,7 @@ local function OnHide()
 end
 
 -- The board inside `parent` (the betting window's Lottery section, or the board's own window).
-local function Build(parent)
+local function DrawBoardIn(parent)
 	if board then
 		board.frame:SetParent(parent)
 		board.frame:ClearAllPoints()
@@ -1424,7 +1431,21 @@ local function Build(parent)
 	Layout(parent:GetWidth(), parent:GetHeight())
 	Refresh()
 	if f:IsShown() then OnShow() end
+	if ns.LayoutStudio then
+		local rootId = "window.OlympusArenaLotteryBoard"
+		for i, cell in ipairs(board.cards) do
+			local id = rootId .. ".card." .. i
+			ns.LayoutStudio.Bind(id, cell, { parentId = rootId, label = "Board card " .. i })
+			for _, role in ipairs({ "num", "art", "name", "dez" }) do
+				ns.LayoutStudio.Bind(id .. "." .. role, cell[role], { parentId = id, label = role })
+			end
+		end
+		ns.LayoutStudio.Root(rootId, f, "Lottery board")
+	end
 	return f
+end
+local function Build(parent)
+	return ArenaUI.Kit.LayoutPass("window.OlympusArenaLotteryBoard", DrawBoardIn, parent)
 end
 ArenaUI.LotteryBuild = Build
 function ArenaUI.LotteryBoard() return board end
@@ -1770,9 +1791,7 @@ local function PracticeMark(c, on)
 	if rawget(c, "mark") then c.mark:SetShown(on) end
 	c.wash:SetShown(on)
 end
-RefreshPracticeWindow = function()
-	local f = practiceWindow
-	if not f then return end
+local function DrawPractice(f)
 	local m = ArenaUI.LotteryPracticeModel()
 	local done = #m.rows == Lot().PRIZES
 	f.grid:SetShown(not done); f.result:SetShown(done)
@@ -1813,6 +1832,10 @@ RefreshPracticeWindow = function()
 	f.outcome:SetText(not practice.revealing and (m.outcome or "") or "")
 	f.draw:SetText(done and L.LOTTERY_PRACTICE_AGAIN or L.LOTTERY_PRACTICE_DRAW)
 	if m.pick and not practice.revealing then f.draw:Enable() else f.draw:Disable() end
+end
+
+RefreshPracticeWindow = function()
+	if practiceWindow then return ArenaUI.Kit.LayoutPass("window.OlympusArenaLotteryPractice", DrawPractice, practiceWindow) end
 end
 
 -- Restore Bicho.lua's original four-tile odometer: digits land left to right, the last two red,
@@ -2115,6 +2138,7 @@ function ArenaUI.LotteryWindow(show)
 		end
 		window.body = body
 		Build(body)
+		if ns.LayoutStudio then ns.LayoutStudio.Root("window.OlympusArenaLottery", window, "Lottery window") end
 		-- Closed in combat, as the betting window is (the design).
 		ns.RegisterEvent("PLAYER_REGEN_DISABLED", function() if window:IsShown() then window:Hide() end end)
 	end

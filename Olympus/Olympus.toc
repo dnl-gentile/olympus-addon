@@ -68,6 +68,7 @@ Locales\ruRU.lua
 Core.lua
 GamepadRegistry.lua
 Gamepad.lua
+LayoutStudio.lua
 Diagnostics.lua
 RankingRules.lua
 Perf.lua
