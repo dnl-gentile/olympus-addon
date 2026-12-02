@@ -606,6 +606,14 @@ another game language the tooltips leave them out, and a page's **?** says so fi
 live in `docs/answers.json`, and `luajit scripts/answers.lua` writes `Olympus/AnswerBank.lua`
 from it.
 
+### Council Bulletin
+
+The census opens a three-card Council Bulletin alongside the guild list when space allows. Its X closes it. The Council Bulletin link in the census reopens it, including as an overlay on narrow or docked windows.
+
+Calls to Arms and Musters appear under **Urgent Council Message**. Royal decrees and tabard inspections appear under **Council Edict**. A Royal decree beginning with `[Urgent] ` or `[News] ` goes to the corresponding card. Each card uses the existing decree lifetime and audience. The News card also lists upcoming entries from the shared Olympus agenda.
+
+**High Council Events** opens the week from the bulletin or the Decrees page. Members can view events and use their existing signup options. Authorized planners can schedule and cancel through the same army or guild agenda controls.
+
 ### Decrees
 | Decree | Who | What happens |
 |---|---|---|

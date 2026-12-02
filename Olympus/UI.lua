@@ -200,6 +200,7 @@ local function DecreeButton(key, kind)
 		tooltip = function(tt)
 			tt:AddLine(ns.Decree.ButtonLabel(kind), 1, 0.82, 0)
 			tt:AddLine(ns.Decree.ButtonTip(kind), 1, 1, 1, true)
+			if kind == "ROYAL" and ns.Decree.CanSend(kind) then tt:AddLine(L.COUNCIL_POST_HINT, 1, 1, 1, true) end
 		end }
 end
 
@@ -1294,6 +1295,7 @@ local function CreateMain(style)
 		self:StopMovingOrSizing()
 		self.docked = false
 		self.movedByPlayer = true -- where the player puts it, it stays
+		if self.tab == "census" then UI.RefreshSoon() end
 	end)
 	f:Hide()
 	ns.EscapeCloses(f:GetName())
@@ -1554,7 +1556,7 @@ local function CreateMain(style)
 	f:SetScript("OnSizeChanged", function(self)
 		if self ~= main then return end
 		UI.Layout()
-		if UI.OwnProfileShown() then UI.RefreshSoon() end
+		if UI.OwnProfileShown() or self.tab == "census" then UI.RefreshSoon() end
 	end)
 	return f
 end
@@ -2602,6 +2604,7 @@ function UI.Refresh()
 			local selected = TAB_BY_KEY[main.tab]
 			if not selected then return ShowTab("census") end
 			if selected.apiSurface then
+				if ns.CouncilBulletin then ns.CouncilBulletin.Refresh(main, false) end
 				local surfaceShown = LayoutAvailableTabs()
 				if surfaceShown[selected.key] ~= true then return ShowTab("census") end
 				SetButtons(main.buttons, nil)
@@ -2665,6 +2668,11 @@ function UI.Refresh()
 					main.peopleText = nil -- (gold after the current count; all-server characters on other tabs)
 				end
 			end
+		end
+		if ns.CouncilBulletin then
+			local open = ns.CouncilBulletin.Refresh(main, main.tab == "census" and not locked and not playerProfile
+				and not recruitment and not CensusStatsShown())
+			if open then table.insert(lines, math.min(2, #lines + 1), open) end
 		end
 		-- 1.2: the author's View as says in the header that what shows is a role's preview.
 		SetParchment(not locked and not playerProfile and (main.tab == "throne"
@@ -3377,11 +3385,11 @@ ns.On("DECREES_CHANGED", function() UI.RefreshSoon() end)
 -- (The Watch's, 1.2); since 1.1.5 the Agenda's current event shows in the King's week on top of
 -- the Decrees tab.
 ns.On("THRONE_CHANGED", function()
-	if main and (main.tab == "throne" or main.tab == "realm" or ViewOf(main.tab) == "heraldry" or main.tab == "decrees") then UI.RefreshSoon() end
+	if main and (main.tab == "throne" or main.tab == "realm" or ViewOf(main.tab) == "heraldry" or main.tab == "decrees" or main.tab == "census") then UI.RefreshSoon() end
 end)
 -- 1.1.5: the King's week (Week.lua, whose changes fire the Board's event) tops the Decrees tab too:
 -- an entry heard or taken off, a sheet's counts, our own signup. The Board redraws itself (Board.lua).
-ns.On("BOARD_CHANGED", function() if main and main.tab == "decrees" then UI.RefreshSoon() end end)
+ns.On("BOARD_CHANGED", function() if main and (main.tab == "decrees" or main.tab == "census") then UI.RefreshSoon() end end)
 ns.On("VOX_CHANGED", function() if main and main.tab == "vox" then UI.RefreshSoon() end end)
 -- The Treasurer's book and report: his tab, the King's Throne, the Realm's line under him.
 ns.On("TREASURY_CHANGED", function()
