@@ -17408,6 +17408,76 @@ test("1.5.5 the signed lists the release carries: taken at login with the key; a
 	end)
 end)
 
+test("council realm recovery: bundled signed roles are applied after an unknown login and newer held decisions survive", function()
+	WithTestCouncil(function()
+		local W = ns.Workshop
+		local saved = { realm = ns.realm, group = ns.group, rdb = ns.rdb, shipped = ns.SHIPPED_LISTS, every = ns.Every }
+		local ok, err = pcall(function()
+			local timers, tickers = {}, 0
+			ns.After = function(_, label, callback) timers[#timers + 1] = { label = label, callback = callback } end
+			ns.Every = function() tickers = tickers + 1 end
+			ns.realm, ns.group, ns.rdb = "?", "?", { guilds = {}, seen = {} }
+			ns.SHIPPED_LISTS = { { nil, COUNCIL_TEST_ELSEWHERE }, { COUNCIL_TEST_NAMES4, COUNCIL_TEST_TITLES } }
+			W.CouncilLogin()
+			eq(ns.rdb.council, nil); eq(ns.rdb.councilTitles, nil); eq(tickers, 1)
+			ns.realm, ns.group, ns.rdb = "Realm", "Realm", { guilds = {}, seen = {} }
+			assert(W.CouncilRealmChanged, "known-scope recovery must retry the bundled signatures without another login")
+			W.CouncilRealmChanged()
+			eq(ns.rdb.council.blob, COUNCIL_TEST_NAMES4); eq(ns.rdb.councilTitles.blob, COUNCIL_TEST_TITLES)
+			eq(ns.IsHighCouncillor("Fourth Mod-Realm"), true)
+			eq(W.PasteTitles(COUNCIL_TEST_PUBLIC), true)
+			W.CouncilRealmChanged()
+			eq(ns.rdb.councilTitles.blob, COUNCIL_TEST_PUBLIC, "a newer held signature wins over the bundled list")
+			eq(tickers, 1, "scope recovery never installs another council ticker")
+		end)
+		ns.realm, ns.group, ns.rdb, ns.SHIPPED_LISTS, ns.Every = saved.realm, saved.group, saved.rdb, saved.shipped, saved.every
+		if not ok then error(err, 0) end
+	end)
+end)
+
+test("council realm recovery: old startup callbacks cannot relay or arm queries in the recovered scope", function()
+	WithTestCouncil(function()
+		local W = ns.Workshop
+		local saved = { realm = ns.realm, group = ns.group, rdb = ns.rdb, shipped = ns.SHIPPED_LISTS, every = ns.Every,
+			send = ns.Comm.Send, by = ns.COUNCIL_BY_GROUP }
+		local ok, err = pcall(function()
+			local timers, tickers, relayed, queries = {}, 0, {}, 0
+			ns.After = function(_, label, callback) timers[#timers + 1] = { label = label, callback = callback } end
+			ns.Every = function() tickers = tickers + 1 end
+			ns.Comm.SendChunked = function(text) relayed[#relayed + 1] = text end
+			ns.Comm.Send = function(dist, text) if dist == "CHANNEL" and text:match("^HQ~") then queries = queries + 1 end end
+			ns.realm, ns.group, ns.rdb = "?", "?", { guilds = {}, seen = {} }
+			ns.SHIPPED_LISTS = nil
+			ns.COUNCIL_BY_GROUP = { Realm = { COUNCIL_TEST_NAMES2, COUNCIL_TEST_PUBLIC } }
+			ns.COUNCIL_SIGNED, ns.COUNCIL_TITLES = COUNCIL_TEST_NAMES4, COUNCIL_TEST_TITLES
+			W.CouncilLogin()
+			local old = timers; timers = {}
+			ns.realm, ns.group, ns.rdb = "Realm", "Realm", { guilds = {}, seen = {} }
+			assert(W.CouncilRealmChanged, "late recovery must restore the matching private local lists")
+			W.CouncilRealmChanged()
+			eq(ns.rdb.council.blob, COUNCIL_TEST_NAMES2); eq(ns.rdb.councilTitles.blob, COUNCIL_TEST_PUBLIC)
+			for _, timer in ipairs(old) do timer.callback() end
+			eq(#relayed, 0, "the old scope's fifteen-second relay was cancelled"); eq(queries, 0)
+			local ownRelay
+			for _, timer in ipairs(timers) do if timer.label == "council" then ownRelay = timer.callback end end
+			assert(ownRelay); ownRelay(); assert(#relayed > 0, "the current scope can relay its checked local lists")
+			local prior = timers; timers = {}
+			ns.rdb = { guilds = {}, seen = {} }
+			ns.COUNCIL_BY_GROUP, ns.COUNCIL_SIGNED, ns.COUNCIL_TITLES = nil, nil, nil
+			W.CouncilRealmChanged()
+			for _, timer in ipairs(prior) do if timer.label == "council lists" then timer.callback() end end
+			eq(W.AskLists(), false, "an old ask callback cannot arm the new scope early")
+			local arms = 0
+			local current = timers; timers = {}
+			for _, timer in ipairs(current) do if timer.label == "council lists" then arms = arms + 1; timer.callback() end end
+			eq(arms, 1, "one bounded startup query is rearmed"); eq(queries, 1); eq(tickers, 1)
+		end)
+		ns.realm, ns.group, ns.rdb, ns.SHIPPED_LISTS, ns.Every = saved.realm, saved.group, saved.rdb, saved.shipped, saved.every
+		ns.Comm.Send, ns.COUNCIL_BY_GROUP = saved.send, saved.by
+		if not ok then error(err, 0) end
+	end)
+end)
+
 -- Konig's review of 1.0.0: since 0.9.9 the gap is per sender and kind of list, so three strangers
 -- each sending a forged names list and a forged titles list spent the VERIFY_MAX checks of the
 -- minute, before Sign.Verify refused a signature of one digit. Meanwhile nothing relayed was

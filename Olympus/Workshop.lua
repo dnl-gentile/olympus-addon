@@ -1848,6 +1848,13 @@ Workshop.PASS_MIN, Workshop.PASS_SPREAD, Workshop.PASS_HOLD, Workshop.SEND_EVERY
 local LIST_STORE = { HS = "council", HT = "councilTitles" }
 local advertised = { HS = 0, HT = 0 } -- the newest list times heard of this session
 local listAsks, lastListAsk, askArmed = 0, -math.huge, false
+local listEpoch = 0
+local function ListCallback(fn)
+	local epoch, store, group, faction = listEpoch, ns.rdb, ns.group, ns.faction
+	return function()
+		if epoch == listEpoch and store == ns.rdb and group == ns.group and faction == ns.faction then fn() end
+	end
+end
 local listHeardAt = -math.huge -- the last list newer than ours heard on the channel
 local heardAsk        -- someone else's asks heard lately: { names, titles, t }, the lowest times
 -- Answers go back where the ask came from, the channel or our guild (1.0.0), each lane on its
@@ -2378,7 +2385,7 @@ function Workshop.AskLists()
 	-- lists where nobody on our realm does.
 	if GuildSpansRealms() then ns.Comm.Send("GUILD", ask, "councillistsguild") end
 	if listAsks < Workshop.LIST_ASKS then
-		Workshop.after(Workshop.LIST_ASK_AGAIN, "council lists", function() Workshop.AskLists() end)
+		Workshop.after(Workshop.LIST_ASK_AGAIN, "council lists", ListCallback(function() Workshop.AskLists() end))
 	end
 	return true
 end
@@ -2515,6 +2522,7 @@ ns.Comm.Handle("HQ", function(...) Workshop.HandleListAsk(...) end)
 
 -- Tests start from a clean state.
 function Workshop.ResetListAsk()
+	listEpoch = listEpoch + 1
 	advertised.HS, advertised.HT = 0, 0
 	listAsks, lastListAsk, askArmed, heardAsk, listHeardAt = 0, -math.huge, false, nil, -math.huge
 	-- (In place: an answer or a pass-on still waiting finds nothing left to send.)
@@ -3071,8 +3079,7 @@ end
 -- Over GUILD (1.0.0) the same: the author's client sends his lists to his guildmates on every
 -- realm at once too, any other client a whole RELAY_EVERY after login at the earliest (RelayGuild).
 -- (1.5.5) Every client first takes the lists the release carries (Workshop.TakeShipped).
-function Workshop.CouncilLogin()
-	lastCouncilSent, lastGuildSent = ns.Now(), ns.Now()
+local function TakeLocalCouncil()
 	Workshop.TakeShipped()
 	local names, titles = ns.COUNCIL_SIGNED, ns.COUNCIL_TITLES
 	-- (1.4.5) The file may carry the lists of several realm groups (ns.COUNCIL_BY_GROUP, by the
@@ -3084,16 +3091,26 @@ function Workshop.CouncilLogin()
 	end
 	if names then Workshop.TakeCouncil(names) end
 	if titles then Workshop.TakeTitles(titles) end
+	return names, titles
+end
+
+local function StartCouncilScope()
+	lastCouncilSent, lastGuildSent = ns.Now(), ns.Now()
+	local names, titles = TakeLocalCouncil()
 	if names or titles then
-		ns.After(15, "council", function()
+		ns.After(15, "council", ListCallback(function()
 			Workshop.RelayCouncil(true)
 			Workshop.RelayGuild(true)
-		end)
+		end))
 	end
-	ns.After(Workshop.LIST_ASK_AFTER + Workshop.random() * Workshop.LIST_ASK_SPREAD, "council lists", function()
+	ns.After(Workshop.LIST_ASK_AFTER + Workshop.random() * Workshop.LIST_ASK_SPREAD, "council lists", ListCallback(function()
 		askArmed = true
 		Workshop.AskLists()
-	end)
+	end))
+end
+
+function Workshop.CouncilLogin()
+	StartCouncilScope()
 	ns.Every(60, "council", function()
 		Workshop.RelayCouncil()
 		Workshop.RelayGuild()
@@ -3103,6 +3120,14 @@ function Workshop.CouncilLogin()
 	end)
 end
 ns.On("LOGIN", function() Workshop.CouncilLogin() end)
+
+-- Recheck the same local signatures once native scope is known. Clearing only
+-- list-lane suppression preserves newer saved decisions and the signature policy.
+function Workshop.CouncilRealmChanged()
+	Workshop.ResetListAsk()
+	StartCouncilScope()
+end
+ns.On("REALM_IDENTITY_CHANGED", Workshop.CouncilRealmChanged)
 
 ns.Comm.Handle("V1", function(...) Workshop.HandleRoll(...) end)
 ns.Comm.Handle("V2", function(...) Workshop.HandleAnswer(...) end)
