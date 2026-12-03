@@ -1850,9 +1850,11 @@ local advertised = { HS = 0, HT = 0 } -- the newest list times heard of this ses
 local listAsks, lastListAsk, askArmed = 0, -math.huge, false
 local listEpoch = 0
 local function ListCallback(fn)
-	local epoch, store, group, faction = listEpoch, ns.rdb, ns.group, ns.faction
+	local epoch = listEpoch
 	return function()
-		if epoch == listEpoch and store == ns.rdb and group == ns.group and faction == ns.faction then fn() end
+		-- Native identity recovery resets the epoch. Manual realm links keep these
+		-- callbacks: each builds its query or relay from the current checked lists.
+		if epoch == listEpoch then fn() end
 	end
 end
 local listHeardAt = -math.huge -- the last list newer than ours heard on the channel

@@ -17408,6 +17408,72 @@ test("1.5.5 the signed lists the release carries: taken at login with the key; a
 	end)
 end)
 
+test("council linked-store callbacks: the startup and retry queries use current merged lists", function()
+	WithTestCouncil(function()
+		local W = ns.Workshop
+		local saved = { realm = ns.realm, group = ns.group, rdb = ns.rdb, shipped = ns.SHIPPED_LISTS, every = ns.Every,
+			send = ns.Comm.Send, by = ns.COUNCIL_BY_GROUP }
+		local ok, err = pcall(function()
+			local timers, queries, tickers, clock = {}, {}, 0, 2000000000
+			ns.After = function(_, label, callback) timers[#timers + 1] = { label = label, callback = callback } end
+			ns.Every = function() tickers = tickers + 1 end
+			ns.Now = function() return clock end
+			ns.Comm.Send = function(dist, text) if dist == "CHANNEL" and text:match("^HQ~") then queries[#queries + 1] = text end end
+			ns.realm, ns.group, ns.rdb, ns.SHIPPED_LISTS, ns.COUNCIL_BY_GROUP = "Realm", "Realm", { guilds = {}, seen = {} }, nil, nil
+			W.CouncilLogin()
+			local startup = timers[#timers]
+			eq(startup.label, "council lists")
+			assert(W.TakeTitles(COUNCIL_TEST_TITLES))
+			local first = ns.rdb
+			-- Core.LinkRealms changes store/group without a native identity event.
+			ns.rdb, ns.group = { guilds = {}, seen = {} }, "Realm+Other"
+			assert(W.TakeTitles(COUNCIL_TEST_PUBLIC))
+			startup.callback()
+			eq(queries[1], "HQ~0~1800000005", "the original startup timer arms the merged store's query")
+			eq(ns.rdb.councilTitles.blob, COUNCIL_TEST_PUBLIC, "newer held decisions remain intact")
+			local retry = timers[#timers]
+			assert(retry ~= startup, "a bounded follow-up query was scheduled")
+			ns.rdb, ns.group, clock = first, "Realm", clock + W.LIST_ASK_AGAIN + 1
+			retry.callback()
+			eq(queries[2], "HQ~0~1800000002", "retry timers also build the query from the current store")
+			eq(tickers, 1, "manual linking never installs another council ticker")
+		end)
+		ns.realm, ns.group, ns.rdb, ns.SHIPPED_LISTS, ns.Every = saved.realm, saved.group, saved.rdb, saved.shipped, saved.every
+		ns.Comm.Send, ns.COUNCIL_BY_GROUP = saved.send, saved.by
+		if not ok then error(err, 0) end
+	end)
+end)
+
+test("council linked-store callbacks: the startup relay sends the merged store's newer checked lists", function()
+	WithTestCouncil(function()
+		local W = ns.Workshop
+		local saved = { realm = ns.realm, group = ns.group, rdb = ns.rdb, shipped = ns.SHIPPED_LISTS, every = ns.Every,
+			by = ns.COUNCIL_BY_GROUP }
+		local ok, err = pcall(function()
+			local timers, relayed, tickers = {}, {}, 0
+			ns.After = function(_, label, callback) timers[#timers + 1] = { label = label, callback = callback } end
+			ns.Every = function() tickers = tickers + 1 end
+			ns.Comm.SendChunked = function(text) relayed[#relayed + 1] = text end
+			ns.realm, ns.group, ns.rdb, ns.SHIPPED_LISTS, ns.COUNCIL_BY_GROUP = "Realm", "Realm", { guilds = {}, seen = {} }, nil, nil
+			ns.COUNCIL_SIGNED, ns.COUNCIL_TITLES = COUNCIL_TEST_NAMES4, COUNCIL_TEST_TITLES
+			W.CouncilLogin()
+			local ownRelay
+			for _, timer in ipairs(timers) do if timer.label == "council" then ownRelay = timer.callback end end
+			assert(ownRelay)
+			ns.rdb, ns.group = { guilds = {}, seen = {} }, "Realm+Other"
+			assert(W.TakeCouncil(COUNCIL_TEST_NAMES2)); assert(W.TakeTitles(COUNCIL_TEST_PUBLIC))
+			ownRelay()
+			eq(relayed[1], "HS~" .. COUNCIL_TEST_NAMES2, "the relay reads newer checked names after the merge")
+			eq(relayed[2], "HT~" .. COUNCIL_TEST_PUBLIC, "the relay reads newer checked titles after the merge")
+			eq(ns.rdb.council.blob, COUNCIL_TEST_NAMES2); eq(ns.rdb.councilTitles.blob, COUNCIL_TEST_PUBLIC)
+			eq(tickers, 1)
+		end)
+		ns.realm, ns.group, ns.rdb, ns.SHIPPED_LISTS, ns.Every = saved.realm, saved.group, saved.rdb, saved.shipped, saved.every
+		ns.COUNCIL_BY_GROUP = saved.by
+		if not ok then error(err, 0) end
+	end)
+end)
+
 test("council realm recovery: bundled signed roles are applied after an unknown login and newer held decisions survive", function()
 	WithTestCouncil(function()
 		local W = ns.Workshop
