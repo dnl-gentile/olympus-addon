@@ -1,15 +1,35 @@
 # Olympus 1.6.5 candidate
 
-Automatic tithe reminders are paused in this build: daily prompts, mailbox/trade reminders and legacy overdue notices remain silent even when an older preference enabled them. Manual payments, positive receipts and retained accounting records stay available. Genuine appointment changes remain separate from payment reminders.
+## Player-facing changes
 
-Olympus's own chat headers now reuse the existing verified office marks, including the High Council dragon and chosen icon. Cover names, hidden Council identities, net-off, chatmark preferences and gamepad transitions retain their existing privacy rules. Ordinary members get no additional star in this window. No new release letter is added.
+- Recover a native realm identity discovered after login, without repeating addon initialization. This restores the corresponding saved realm context and restarts network discovery rather than remaining permanently in the unknown context. No realm ID mapping is guessed.
+- Recover cross-guild chat while a fresh native membership witness is being obtained: bounded retries, retained distinct lines, duplicate suppression and original arrival times. An already authenticated day-to-day guild official can serve as the narrow membership fallback when caretakers are offline. This grants neither rank nor guild approval.
+- Cancel old-scope census queries, packets, membership proofs and relay sessions when the native realm changes. Preserve saved approvals and valid dated observations; queries and collectors are not installed twice.
+- Keep automatic tithe reminders silent, including legacy overdue notices. Mandatory tithe collection stays paused on Forever, including Prime; historical records, receipts and voluntary accounting remain available.
+- Use verified office marks in Olympus chat, including the High Council dragon and chosen icon. Cover names, hidden identities, net-off, preferences and gamepad transitions retain their privacy rules. Ordinary members receive no additional star.
+- Add a Council/news bulletin and event-planning view. Public visibility and existing High Council editing permissions remain separate.
+- Add the matching interface-layout bridge for the separate Olympus FX Lab addon. The full-size studio supports native artwork, selecting and moving supported Olympus widgets, resizing, undo/redo, local profiles and portable data-only export. Editing requires explicit local consent; combat, gamepad mode and revocation park the editor and restore the normal UI.
+
+No new release letter is added. The public addon ZIP does not include private Olympus Link modules or the separate FX Lab editor.
 
 ## Validation
 
-Run `bash scripts/check.sh` on the final source. Focused regressions exercise actual addon reminder handlers, queued native dispatch, legacy incoming notices and the rendered chat headers. The new reminder regressions fail against the previous source. Existing legacy reminder protocol tests explicitly opt in only to keep exercising its retained authorization and pacing checks; the new policy tests retain the production default.
+Run `bash scripts/check.sh` on the final integrated commit, then package that exact clean source. The integration review records complete command results and package hashes separately. Focused tests alone are not evidence that the final full suite passed.
 
-In the client, keep an old reminder preference enabled and check login, mailbox/trade and overdue-notice reception: no automatic tithe prompt should appear. Confirm that the manual ledger/payment view remains available without sending gold. Inspect an already verified Council member's dragon/icon in Olympus chat; switch chatmarks off/on and gamepad/mouse, then check a covered or hidden identity. The tests do not establish acceptance in the live client or network-wide convergence.
+The new realm regressions execute Core itself, preserve one INIT/LOGIN, and check late native self-identity sources. Data regressions exercise the actual selected saved store, scheduled callbacks, queued permits and cross-context witness isolation. Chat regressions exercise actual receiving handlers, membership retries and held relay guards. Each bug regression was checked against its original source in a scratch or temporarily restored copy.
 
-## Scope for review
+Legacy tithe protocol tests may explicitly opt in only to exercise retained authorization and pacing; policy tests use production defaults. The gamepad pass covers registered native UI integrations. Standalone FX Lab checks run separately as part of the check script.
 
-The Council/news interface reference and event-planning UI await the author's design review. This build does not claim to resolve cross-guild chat, unknown native realm identity, missing member proofs or census divergence. Broader transport changes require a separate compatibility review. No private Link code, new authority, guessed realm ID, accounting reset or verification reset belongs in this candidate.
+## In-client acceptance
+
+1. On an affected Forever character, allow a late native realm name or send a normal message whose native metadata includes the exact player GUID and realm. Confirm the unknown context recovers, saved approvals remain, the census requests new data, and chat/preferences use the recovered context. If every native source remains empty, the realm stays unknown; this build cannot prove the missing ID-to-name mappings for 6923/6929.
+2. In two enrolled guilds, test chat with both caretakers offline and authenticated officials online. Distinct lines should arrive once after a valid fresh witness. Stale, revoked or ordinary rank-2 members must remain unable to attest. A local successful send is not proof of remote receipt.
+3. Keep old reminder preferences enabled and check login, mailbox, trade and incoming legacy overdue notices. No automatic tithe prompt or mandatory collection should appear; retained receipts and manual contribution history should remain.
+4. Inspect Council chat marks, the Council/news view and event permissions at normal and alternate UI scales. Test covered identities and chatmarks off/on.
+5. Install the matching separate FX Lab ZIP, grant consent, and exercise `/fxlab interface` and `/fxlab panels`. Check mouse drag/resize, local save/reload, profile export/import and cancel. Enter combat, switch gamepad/mouse and revoke consent: normal UI must return without granting access elsewhere.
+
+## Deliberately separate review
+
+PR 133's proposed EU steward protocol adds delegated relay authority and signed relay lists. It is not a drop-in delivery fix: delegation limits, rollback prevention, refused-send recovery and realm-change integration need review before importing that protocol. Existing provisional relays remain census-only; this candidate does not grant arbitrary chat authority to an elected ordinary client.
+
+Actual live realm availability, peer-to-peer delivery and visual acceptance remain client checks. These changes do not establish that every census pocket or every report from every addon version has been resolved.
