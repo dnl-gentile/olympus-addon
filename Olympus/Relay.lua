@@ -288,6 +288,35 @@ function Relay.On()
 	return ns.splitNames == true and ns.rdb ~= nil and ns.rdb.relayOff ~= true
 end
 
+-- Only explicit native realm codes or the author's signed realm metadata name a
+-- region. A bare name, an unscoped family and an unclassified region stay unknown.
+function Relay.RegionOf(realm)
+	if type(realm) ~= "string" then return nil end
+	local code = realm:match("^CAMWOW(%u%u)%d+Realm%d+%a+$")
+	if code == "US" then return "NA" end
+	if code == "EU" then return "EU" end
+	local info = type(ns.RealmInfo) == "function" and ns.RealmInfo(realm)
+	local region = type(info) == "table" and info.region
+	if region == "NA" or region == "EU" then return region end
+end
+function Relay.ScopeRegion(scope)
+	if type(scope) ~= "string" then return nil end
+	local region
+	for realm in scope:gmatch("[^+]+") do
+		local nextRegion = Relay.RegionOf(realm)
+		if not nextRegion or (region and region ~= nextRegion) then return nil end
+		region = nextRegion
+	end
+	return region
+end
+function Relay.RegionAllows(name, sourceScope)
+	-- Other clients and an unresolved native identity keep their existing routes.
+	if not (ns.ForeverFamily and ns.ForeverFamily(ns.realm)) then return true end
+	local here = Relay.RegionOf(ns.realm)
+	local there = Relay.RegionOf(ns.RealmOf(name)) or Relay.ScopeRegion(sourceScope)
+	return not here or not there or here == there, here ~= nil and there == here
+end
+
 -- The relays' names, as whispers reach them: the plain "First Surname", sorted; ours left out
 -- unless asked for (IsRelay asks: our own client is a relay too).
 -- (1.5.4) The Horde apart: a Horde client names only relays that can be Horde characters, those
@@ -298,14 +327,19 @@ end
 -- confirmed in game). The council's list names no side (every councillor is Alliance), the code's Treasurer
 -- and the launch pins are Alliance characters: an Alliance client's names are as they were.
 -- (1.5.5) signedOnly: the Treasurer's pins only where the signed list names them (Relay.IsSignedRelay).
-function Relay.Names(withSelf, signedOnly)
-	local out, set = {}, {}
+-- foreign, when supplied, notes names excluded only by region, for a plain pinned override.
+function Relay.Names(withSelf, signedOnly, foreign)
+	local out, set, sameRegion = {}, {}, {}
+	foreign = foreign or {}
 	local mine = ns.ShortName(ns.me or ""):lower()
 	local horde = ns.faction == "Horde"
-	local function Add(n)
+	local function Add(n, sourceScope)
 		if type(n) ~= "string" or n == "" then return end
 		local short = ns.ShortName(n)
 		local key = short:lower()
+		local allowed, explicitLocal = Relay.RegionAllows(n, sourceScope)
+		if not allowed then foreign[key] = true return end
+		if explicitLocal then sameRegion[key] = true end
 		if key == "" or set[key] or (not withSelf and key == mine) then return end
 		if #out >= Relay.MAX_RELAYS then return end
 		set[key] = true
@@ -316,14 +350,14 @@ function Relay.Names(withSelf, signedOnly)
 		local list = {}
 		for _, name in pairs(c.names) do list[#list + 1] = name end
 		table.sort(list)
-		for _, name in ipairs(list) do Add(name) end
+		for _, name in ipairs(list) do Add(name, c.realm) end
 	end
 	if horde then
 		if ns.AuthorCharactersOf then for _, n in ipairs((ns.AuthorCharactersOf("Horde"))) do Add(n) end end
 	elseif ns.AuthorCharacters then
 		for _, n in ipairs((ns.AuthorCharacters())) do Add(n) end
 	end
-	if ns.KingCharacter then Add(ns.KingCharacter()) end
+	if ns.KingCharacter then Add(ns.KingCharacter(), type(ns.KingRealm) == "function" and ns.KingRealm() or nil) end
 	-- (1.4.6) A client with no signed list yet (a guild nobody handed it to) must still find a
 	-- relay to get it from: the launch's author and King, by code, on their Forever family alone.
 	local family = ns.ForeverFamily and ns.ForeverFamily(ns.realm)
@@ -337,10 +371,15 @@ function Relay.Names(withSelf, signedOnly)
 	end
 	-- (1.5.5) The Quaestors the signed list names for our side (ns.QuaestorPins), never by code.
 	if ns.QuaestorPins then for _, n in ipairs((ns.QuaestorPins(horde and "Horde" or "Alliance"))) do Add(n) end end
+	-- A bare bootstrap name cannot re-add an identity that a scoped source proves
+	-- foreign. A same-named relay explicitly present here still remains reachable.
+	for key in pairs(sameRegion) do foreign[key] = nil end
+	for i = #out, 1, -1 do if foreign[out[i]:lower()] then table.remove(out, i) end end
 	table.sort(out)
 	return out
 end
 function Relay.IsRelay(name)
+	if not Relay.RegionAllows(name) then return false end
 	local key = ns.ShortName(name or ""):lower()
 	if key == "" then return false end
 	for _, n in ipairs(Relay.Names(true)) do if n:lower() == key then return true end end
@@ -400,9 +439,12 @@ function Relay.Pick()
 	local seed = Lower(GetGuildInfo and GetGuildInfo("player") or ns.me or "") .. "#" .. tostring(math.floor(now / Relay.PICK_WINDOW))
 	local function From(pool) return pool[(Hash(seed) % #pool) + 1] end
 	local pin = Pinned()
-	if type(pin) == "string" and pin ~= "" then
-		local key = Lower(ns.ShortName(pin))
-		if (offline[key] or 0) <= now and Answered(key, now) then return Picked(ns.ShortName(pin), true, "pinned") end
+	if type(pin) == "string" and pin ~= "" and Relay.RegionAllows(pin) then
+		local key, foreign = Lower(ns.ShortName(pin)), {}
+		-- A rebalance may keep a plain name: apply the scope of its existing pin,
+		-- while preserving a route whose region no source establishes.
+		Relay.Names(true, false, foreign)
+		if not foreign[key] and (offline[key] or 0) <= now and Answered(key, now) then return Picked(ns.ShortName(pin), true, "pinned") end
 	end
 	local newer, signed, pins, live = {}, {}, {}, {}
 	for _, n in ipairs(Relay.Names(false)) do
@@ -3094,7 +3136,7 @@ end
 -- The relay's answer to our ping: "RY~", or (1.5.4) RY~<version> from a relay that holds our
 -- presentation. Either way we present ourselves to it (PresentTo) before what waited goes.
 function Relay.HandleAck(dist, sender, text)
-	if dist ~= "WHISPER" then return false end
+	if dist ~= "WHISPER" or not Relay.RegionAllows(sender) then return false end
 	local named = tostring(text):match("^RY~(.*)$")
 	if not named then return false end
 	local key = ns.ShortName(sender):lower()
@@ -3530,6 +3572,7 @@ end
 -- the King's, the launch pins or a Treasurer the signed list names give; the code's Treasurer pins
 -- alone make a relay, not a signed one (they are no mesh peer, and no RX is taken from them).
 function Relay.IsSignedRelay(name)
+	if not Relay.RegionAllows(name) then return false end
 	local key = Lower(ns.ShortName(name or ""))
 	if key == "" then return false end
 	for _, n in ipairs(Relay.Names(true, true)) do if n:lower() == key then return true end end
