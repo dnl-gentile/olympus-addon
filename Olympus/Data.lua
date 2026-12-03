@@ -64,7 +64,7 @@ function Data.ChangedSoon(row)
 	if row ~= nil then unseen[row] = true end
 	if notifyQueued then return end
 	notifyQueued = true
-	ns.After(Data.NOTIFY_GAP, "census changed", Notify)
+	CensusAfter(Data.NOTIFY_GAP, "census changed", Notify)
 end
 -- A change the player made: DATA_CHANGED now, which answers for what was waiting too.
 function Data.ChangedNow()
@@ -3106,6 +3106,7 @@ end)
 
 ns.On("REALM_IDENTITY_CHANGED", function()
 	censusEpoch = censusEpoch + 1
+	notifyQueued, notifyDirty = false, false
 	-- Drop only session caches and suppression. Saved reports/approvals stay in their
 	-- own realm store, and valid account-wide foreign observations remain available.
 	unseen, repeats, heard, senderGuild, lastLocal = {}, {}, {}, {}, nil
@@ -3118,7 +3119,9 @@ ns.On("REALM_IDENTITY_CHANGED", function()
 	PrepareCensusStore()
 	Data.ResetEvening()
 	ScheduleCensus()
-	Data.ChangedNow()
+	-- Core sends DATA_CHANGED after every realm listener has finished. Invalidate
+	-- cached summaries now, but do not expose them before Comm resets loginAt.
+	revision = revision + 1
 end)
 
 -- Tonight's count (1.1, Fern's #16): this client's own view of the evening, from the reports it
