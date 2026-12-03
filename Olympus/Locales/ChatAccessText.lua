@@ -1,6 +1,7 @@
 local _, ns = ...
 local text = {
 	enUS = {
+		CHAT_ACCESS_UNAVAILABLE = "You are in Olympus. Shared chat is not available for your guild in the current participation data.",
 		CHAT_ACCESS_IDENTITY = "Waiting for your realm identity. If this continues, restart WoW and send /oly bug.",
 		CHAT_ACCESS_ROSTER = "Waiting for a complete, current guild roster. Chat opens automatically when the local leadership check is ready. Your guild does not need to be verified again.",
 		CHAT_ACCESS_PENDING = "No current guild approval is available here. If your guild was already approved, ask a verifier to resend that approval.",
@@ -10,6 +11,7 @@ local text = {
 		CHAT_ACCESS_SUSPENDED = "Shared tools are suspended for this guild. Ask the High Council to review its status.",
 	},
 	ptBR = {
+		CHAT_ACCESS_UNAVAILABLE = "Você está na Olympus. O chat compartilhado não está disponível para sua guilda nos dados atuais de participação.",
 		CHAT_ACCESS_IDENTITY = "Aguardando a identificação do seu reino. Se continuar assim, reinicie o WoW e envie /oly bug.",
 		CHAT_ACCESS_ROSTER = "Aguardando uma lista completa e atual dos membros da guilda. O chat abre automaticamente quando a confirmação local da liderança estiver pronta. Não é preciso verificar sua guilda novamente.",
 		CHAT_ACCESS_PENDING = "Nenhuma aprovação atual da guilda está disponível aqui. Se ela já foi aprovada, peça a um verificador para reenviar essa aprovação.",
