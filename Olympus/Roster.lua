@@ -579,3 +579,7 @@ ns.On("LOGIN", function()
 	ns.After(8, "first scan", function() Roster.RequestScan(true) end)
 	ns.Every(SCAN_EVERY, "scan ticker", function() Roster.RequestScan() end)
 end)
+
+-- The previous snapshot belongs to the old group. Reuse the native request and
+-- its bounded fallback now instead of waiting for the existing minute ticker.
+ns.On("REALM_IDENTITY_CHANGED", function() Roster.RequestScan(true) end)
