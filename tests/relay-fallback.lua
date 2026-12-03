@@ -987,3 +987,180 @@ test("1.5.5 fallback: a provisional relay nobody uses stops serving after IDLE_F
 		eq(solo.c.RelayFallback.Stats().unserved, 0, "no word of its own was swallowed")
 	end)
 end)
+
+
+-- Region evidence is limited to native realm codes and the existing signed realm
+-- metadata. These exercise the real Names/Pick/receive and provisional election,
+-- without granting any new role or treating a remote census claim as authority.
+do
+local NA, EU, AU = "CAMWOWUS1Realm1PvE", "CAMWOWEU1Realm1PvE", "CAMWOWAU1Realm1PvE"
+local function Regional(n, realm)
+	local c = n.c
+	c.realm, c.faction = realm, "Alliance"
+	c.rdb.council = { names = {}, realm = "ForeverPvE" }
+	c.AuthorCharacters = function() return {} end
+	c.AuthorCharactersOf = function() return {} end
+	c.KingCharacter = function() return nil end
+	c.KingRealm = function() return nil end
+	c.TreasurerPins = function() return {}, false end
+	c.QuaestorPins = function() return {} end
+	c.RealmInfo = function() return nil end
+end
+local function Names(n) return table.concat(n.c.Relay.Names(true), ",") end
+
+test("relay regions: EU and NA keep native same-region signed candidates and exclude proven foreign candidates", function()
+	World(function(W)
+		local n = W.Node("Regional Member", "Olympus Regions")
+		Regional(n, EU)
+		n.c.Relay.LAUNCH_PINS = {}
+		n.c.rdb.council.names = { east = "East Council-" .. EU, west = "West Council-" .. NA }
+		n.c.AuthorCharacters = function() return { "East Author-" .. EU, "West Author-" .. NA } end
+		n.c.TreasurerPins = function() return { "East Treasury-" .. EU, "West Treasury-" .. NA }, true end
+		n.c.QuaestorPins = function() return { "East Quaestor-" .. EU, "West Quaestor-" .. NA } end
+		eq(Names(n), "East Author,East Council,East Quaestor,East Treasury")
+		n.c.realm = NA
+		eq(Names(n), "West Author,West Council,West Quaestor,West Treasury")
+	end)
+end)
+
+test("relay regions: signed realm metadata and explicit council or king scopes classify bare candidates", function()
+	World(function(W)
+		local n = W.Node("Metadata Member", "Olympus Metadata")
+		Regional(n, EU)
+		n.c.Relay.LAUNCH_PINS = {}
+		local metadata = ns.ReadPins("^realms^EU^Eastern=pve;^realms^NA^Western=pve")
+		n.c.RealmInfo = function(realm) return metadata.realms[(realm or ""):lower()] end
+		n.c.AuthorCharacters = function() return { "Eastern Author-Eastern", "Western Author-Western" } end
+		n.c.rdb.council = { names = { bare = "Scoped Council" }, realm = NA .. "+CAMWOWUS2Realm1PvE" }
+		n.c.KingCharacter = function() return "Scoped King" end
+		n.c.KingRealm = function() return "Western" end
+		eq(Names(n), "Eastern Author", "the signed regions classify both qualified names and source scopes")
+		n.c.rdb.council.realm, n.c.KingRealm = EU, function() return "Eastern" end
+		eq(Names(n), "Eastern Author,Scoped Council,Scoped King", "same-region bare names remain normal relays")
+		metadata.realms[NA:lower()] = { region = "EU" }
+		n.c.AuthorCharacters = function() return { "Native West-" .. NA } end
+		eq(Names(n), "Scoped Council,Scoped King", "explicit native region is not overwritten by metadata")
+	end)
+end)
+
+test("relay regions: unknown candidates and mixed or unknown source scopes preserve existing bootstrap routes", function()
+	World(function(W)
+		local n = W.Node("Unknown Routes", "Olympus Unknown")
+		Regional(n, EU)
+		n.c.rdb.council = { names = { bare = "Unscoped Council" }, realm = "ForeverPvE" }
+		n.c.AuthorCharacters = function() return { "Unknown Author-Unclassified" } end
+		local baseline = "Asmongold Thereal,Developus Olympicus,Unknown Author,Unscoped Council"
+		eq(Names(n), baseline, "a launch pin's bare name alone does not establish its region")
+		n.c.rdb.council.realm = NA .. "+Unclassified"
+		eq(Names(n), baseline, "a partially unknown scope is not classified by its known half")
+		n.c.rdb.council.realm = NA .. "+" .. EU
+		eq(Names(n), baseline, "a mixed scope is ambiguous")
+		n.c.realm = NA
+		eq(Names(n), baseline, "normal NA bootstrap pins are retained")
+	end)
+end)
+
+test("relay regions: explicit foreign metadata cannot be bypassed by the same bare launch pin, in either source order", function()
+	World(function(W)
+		local n = W.Node("Scoped Bootstrap", "Olympus Bootstrap")
+		Regional(n, EU)
+		n.c.AuthorCharacters = function() return { "Developus Olympicus-" .. NA } end
+		eq(Names(n), "Asmongold Thereal", "a bare launch duplicate cannot erase a signed foreign realm")
+		n.c.TreasurerPins = function() return { "Asmongold Thereal-" .. NA }, true end
+		eq(Names(n), "", "a later scoped source also excludes the earlier bare duplicate")
+		n.c.QuaestorPins = function() return { "Asmongold Thereal-" .. EU } end
+		eq(Names(n), "Asmongold Thereal", "an explicit local namesake remains available")
+	end)
+end)
+
+test("relay regions: AU is unknown until explicit signed metadata classifies it; unresolved and other clients are unchanged", function()
+	World(function(W)
+		local n = W.Node("Oceanic Member", "Olympus Oceanic")
+		Regional(n, AU)
+		n.c.Relay.LAUNCH_PINS = {}
+		n.c.AuthorCharacters = function() return { "East Author-" .. EU, "West Author-" .. NA } end
+		eq(Names(n), "East Author,West Author", "AU is not guessed to be NA or EU")
+		n.c.RealmInfo = function(realm) return realm == AU and { region = "NA" } or nil end
+		eq(Names(n), "West Author", "an explicit signed AU region is usable")
+		n.c.realm = "?"
+		eq(Names(n), "East Author,West Author", "unresolved identity cannot remove an existing route")
+		n.c.realm = "Stormrage"
+		n.c.RealmInfo = function() return { region = "EU" } end
+		eq(Names(n), "East Author,West Author", "other clients keep their existing behavior")
+	end)
+end)
+
+test("relay regions: a foreign same-named sender is not promoted to a local signed relay", function()
+	World(function(W)
+		local n = W.Node("Receiver Member", "Olympus Receiver")
+		Regional(n, EU)
+		n.c.Relay.LAUNCH_PINS = {}
+		n.c.AuthorCharacters = function() return { "Shared Name-" .. EU } end
+		eq(n.c.Relay.IsRelay("Shared Name-" .. EU), true)
+		eq(n.c.Relay.IsSignedRelay("Shared Name-" .. EU), true)
+		eq(n.c.Relay.IsRelay("Shared Name-" .. NA), false)
+		eq(n.c.Relay.IsSignedRelay("Shared Name-" .. NA), false)
+		W.As(n, n.deliver, "WHISPER", "Shared Name-" .. NA, "RY~" .. n.c.Relay.PREFER_VERSION)
+		eq(n.c.Relay.AnsweredAt("Shared Name"), nil, "the foreign answer did not create a verified route")
+		W.As(n, n.deliver, "WHISPER", "Shared Name-" .. EU, "RY~" .. n.c.Relay.PREFER_VERSION)
+		eq(n.c.Relay.AnsweredAt("Shared Name"), W.now, "the same-region relay answers normally")
+	end)
+end)
+
+test("relay regions: a cached foreign pinned route cannot outrank an answered same-region relay", function()
+	World(function(W)
+		local n = W.Node("Moving Member", "Olympus Moving")
+		Regional(n, NA)
+		local R = n.c.Relay
+		R.LAUNCH_PINS = {}
+		n.c.AuthorCharacters = function() return { "West Relay-" .. NA, "East Relay-" .. EU } end
+		W.As(n, n.deliver, "WHISPER", "West Relay-" .. NA, "RY~" .. R.PREFER_VERSION)
+		eq(W.As(n, R.Pick), "West Relay")
+		n.c.realm = EU
+		W.As(n, n.deliver, "WHISPER", "East Relay-" .. EU, "RY~" .. R.PREFER_VERSION)
+		R.PinnedRelay = function() return "West Relay-" .. NA end
+		eq(W.As(n, R.Pick), "East Relay", "a previously answered foreign override cannot bypass the region filter")
+		R.PinnedRelay = function() return "West Relay" end
+		eq(W.As(n, R.Pick), "East Relay", "a plain override retains the proven region of its signed candidate")
+		R.PinnedRelay = function() return "East Relay-" .. EU end
+		eq(W.As(n, R.Pick), "East Relay", "a same-region answered override retains normal precedence")
+		W.As(n, n.deliver, "WHISPER", "Unknown Route-Unclassified", "RY~")
+		R.PinnedRelay = function() return "Unknown Route" end
+		eq(W.As(n, R.Pick), "Unknown Route", "an override with no region evidence keeps its existing behavior")
+	end)
+end)
+
+test("relay regions: filtering a foreign council leaves the bounded provisional rendezvous usable without granting signed authority", function()
+	World(function(W)
+		local nodes = {
+			W.Node("Eastern One", "Olympus Eastern One"),
+			W.Node("Eastern Two", "Olympus Eastern Two"),
+			W.Node("Eastern Three", "Olympus Eastern Three"),
+			W.Node("Eastern Four", "Olympus Eastern Four"),
+		}
+		local e = W.Node("Eastern Elector", "Olympus Elector", { registrant = true })
+		for _, n in ipairs({ e, unpack(nodes) }) do
+			Regional(n, EU)
+			n.c.me = n.name .. "-" .. EU
+			n.c.Relay.LAUNCH_PINS = {}
+			n.c.rdb.council = { names = { foreign = "Foreign Council" }, realm = NA }
+		end
+		for _, n in ipairs(nodes) do
+			e.c.rdb.guilds = e.c.rdb.guilds or {}
+			e.c.rdb.guilds[n.guild] = { reporterFull = n.c.me, t = W.now }
+		end
+		eq(Names(e), "", "proven foreign authority is not a local route")
+		W.As(e, e.c.RelayFallback.Want)
+		W.Advance(1)
+		local elected = W.As(e, e.c.RelayFallback.Elected)
+		eq(#elected, 3, "the existing election remains bounded to three reachable reporters")
+		eq(#W.Sent(e, "RE~1~P"), 3, "no unbounded peer search")
+		local picked, sure = W.As(e, e.c.Relay.Pick)
+		eq(sure, true)
+		assert(picked and e.c.RelayFallback.IsElected(picked), "Pick uses the elected local route")
+		for _, name in ipairs(elected) do eq(e.c.Relay.IsSignedRelay(name), false, "provisional transport grants no signed role") end
+		eq(#W.Sent(e, "RL~P~RP~", "Foreign Council"), 0, "no pings to the proven foreign council")
+		eq(#W.channel, 0)
+	end)
+end)
+end
