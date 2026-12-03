@@ -4458,7 +4458,17 @@ function ChatWindow.Open(want)
 		return nil
 	end
 	if C.MyLevel() == 0 then
-		ns.Print(ns.MembersOnlyText())
+		if ns.IsMember() then
+			local UI = ns.UI
+			local why = rawget(L, "CHAT_ACCESS_UNAVAILABLE") or L.RESTART_NEEDED
+			if UI and type(UI.ChatAccess) == "function" then
+				local _, detail = UI.ChatAccess()
+				why = detail or why
+			end
+			ns.Print(why)
+		else
+			ns.Print(ns.MembersOnlyText())
+		end
 		return nil
 	end
 	local d = want ~= nil and C.TIERS[want] or nil
