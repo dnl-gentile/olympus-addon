@@ -66206,21 +66206,9 @@ end)()
 		ns.Print = savedPrint
 		if not ok then error(err, 0) end
 		eq(ns.Letters.missing, true); eq(said, L.RESTART_NEEDED)
-		-- And the login names the file, as every other new file's (a /reload alone keeps the old list).
-		local logged, printed = {}, {}
-		local savedLog, savedFaction, savedMe = ns.Log, ns.CheckFaction, ns.me
-		local okLogin, errLogin = pcall(function()
-			ns.Print = function(m) printed[#printed + 1] = tostring(m) end
-			ns.Log = function(fmt, ...) logged[#logged + 1] = select("#", ...) > 0 and fmt:format(...) or fmt end
-			ns.CheckFaction = function() end
-			for _, fn in ipairs(EVENT_SCRIPTS) do fn(nil, "PLAYER_LOGIN") end
-		end)
-		ns.Print, ns.Log, ns.CheckFaction, ns.me = savedPrint, savedLog, savedFaction, savedMe
-		if not okLogin then error(errLogin, 0) end
-		local found
-		for _, l in ipairs(logged) do if l:find("not loaded until the game restarts", 1, true) and l:find("Letters.lua", 1, true) then found = l end end
-		assert(found, "the login's list: " .. table.concat(logged, " / "))
-		eq(printed[1], L.RESTART_NEEDED, "said at login")
+		-- The login diagnostic uses fresh Core clients in realm-recovery.lua. The
+		-- shared Core may already have logged in in the missing-ChatWindow test;
+		-- another PLAYER_LOGIN must not repeat its startup or its restart warning.
 		local toc = assert(ReadFile(ADDON_DIR .. "Olympus.toc"))
 		local at, n = {}, 0
 		for line in toc:gmatch("[^\n]+") do n = n + 1; at[line:gsub("%s+$", "")] = n end

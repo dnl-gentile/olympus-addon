@@ -72,6 +72,35 @@ end
 
 local REALM = "CAMWOWEU1Realm9PvP" -- invented realm; no shipped mapping is added
 
+test("realm recovery startup: fresh clients name missing files and warn once without repeating login", function()
+	for _, scope in ipairs({ "known", "unknown" }) do
+		local c, logged = Client(), {}
+		if scope == "known" then c.profileRealm = REALM end
+		c.ns.Log = function(fmt, ...) logged[#logged + 1] = fmt:format(...) end
+		c:Emit("ADDON_LOADED", "Olympus")
+		c:Emit("PLAYER_LOGIN")
+		eq(c.ns.Letters.missing, true); eq(c.ns.ChatWindow.missing, true)
+		local function MissingNotices()
+			local n = 0
+			for _, line in ipairs(logged) do
+				if line:find("not loaded until the game restarts", 1, true) then
+					assert(line:find("Letters.lua", 1, true), scope .. ": the login names Letters.lua")
+					assert(line:find("ChatWindow.lua", 1, true), scope .. ": the login names ChatWindow.lua")
+					n = n + 1
+				end
+			end
+			return n
+		end
+		eq(MissingNotices(), 1, scope .. ": one fresh-login missing-file list")
+		eq(c.printed[1], host.L.RESTART_NEEDED, scope .. ": restart warning at login")
+		local printed = #c.printed
+		c:Emit("PLAYER_LOGIN")
+		eq(MissingNotices(), 1, scope .. ": a duplicate event does not repeat the warning")
+		eq(#c.printed, printed)
+		eq(c:Count("INIT"), 1); eq(c:Count("LOGIN"), 1, scope .. ": startup runs once")
+	end
+end)
+
 test("realm recovery native: an unknown GUID uses only a nonempty native own-player realm", function()
 	local c = Client()
 	c.profileRealm = REALM
