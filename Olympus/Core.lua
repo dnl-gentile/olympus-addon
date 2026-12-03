@@ -112,31 +112,62 @@ local function ForeverClient()
 	return type(interface) == "number" and interface >= 16000 and interface < 16200
 end
 
+local function NativeString(value)
+	if type(issecretvalue) == "function" then
+		local ok, secret = pcall(issecretvalue, value)
+		if not ok or secret then return nil end
+	end
+	return type(value) == "string" and value or nil
+end
+
 local function NativeServerId()
-	local guid = UnitGUID and UnitGUID("player")
-	if issecretvalue and issecretvalue(guid) then return nil end
+	local guid = NativeString(UnitGUID and UnitGUID("player"))
 	local id = type(guid) == "string" and guid:match("^Player%-([1-9]%d*)%-%x+$") or nil
-	return id and tonumber(id) or nil
+	return id and tonumber(id) or nil, guid
 end
 
 local function ForeverRealmName(realm)
 	return type(realm) == "string" and realm:match("^CAMWOW%u%u%d+Realm%d+%a+$") ~= nil
 end
 
+local function RememberNativeRealm(id, realm)
+	local db = ns.db
+	if not id or not ForeverRealmName(realm) or type(db) ~= "table" then return end
+	if type(db.nativeRealmNames) ~= "table" then db.nativeRealmNames = {} end
+	local previous = db.nativeRealmNames[id]
+	-- A contradictory native observation cannot silently remap this server.
+	if previous == nil then db.nativeRealmNames[id] = realm
+	elseif previous ~= realm then db.nativeRealmNames[id] = false end
+end
+
+-- These are the client's own player lookups, never a guildmate's claimed realm. The
+-- documented GUID lookup may return nothing, or an empty same-realm name: neither
+-- proves a mapping. Forever's second UnitFullName result may instead be a surname.
+-- Blizzard_APIDocumentationGenerated/PlayerScriptDocumentation.lua documents the
+-- GUID lookup's sixth and seventh results as name and realmName.
+local function NativePlayerRealm(guid)
+	local first, second = UnitFullName("player")
+	first, second = NativeString(first), NativeString(second)
+	if not first or first == "" then return nil end
+	if ForeverRealmName(second) then return second end
+	if not guid or type(GetPlayerInfoByGUID) ~= "function" then return nil end
+	local ok, _, _, _, _, _, name, realm = pcall(GetPlayerInfoByGUID, guid)
+	name, realm = NativeString(name), NativeString(realm)
+	if not ok or not name or not realm then return nil end
+	realm = realm:gsub("[%s%-]", "")
+	if not ForeverRealmName(realm) then return nil end
+	if name:lower() == first:lower() or (second and name:lower() == (first .. " " .. second):lower()) then return realm end
+end
+
 -- This realm's key, the same form the server uses in "Name-Realm" (no spaces or dashes).
 function ns.CurrentRealm()
-	local realm = GetNormalizedRealmName and GetNormalizedRealmName()
-	if not realm or realm == "" then realm = ((GetRealmName and GetRealmName()) or ""):gsub("[%s%-]", "") end
+	local realm = NativeString(GetNormalizedRealmName and GetNormalizedRealmName())
+	if not realm or realm == "" then realm = (NativeString(GetRealmName and GetRealmName()) or ""):gsub("[%s%-]", "") end
 	if not ForeverClient() then return realm ~= "" and realm or "?" end
-	local id, db = NativeServerId(), ns.db
+	local id, guid = NativeServerId()
+	local db = ns.db
 	if realm ~= "" and realm ~= "?" then
-		if id and ForeverRealmName(realm) and type(db) == "table" then
-			if type(db.nativeRealmNames) ~= "table" then db.nativeRealmNames = {} end
-			local previous = db.nativeRealmNames[id]
-			-- Conflicting native observations do not silently remap an existing server.
-			if previous == nil then db.nativeRealmNames[id] = realm
-			elseif previous ~= realm then db.nativeRealmNames[id] = false end
-		end
+		RememberNativeRealm(id, realm)
 		return realm
 	end
 	local native
@@ -146,6 +177,8 @@ function ns.CurrentRealm()
 	local known = native or shipped
 	if ForeverRealmName(known) then return known end
 	if not id then return "?" end
+	local own = NativePlayerRealm(guid)
+	if own then RememberNativeRealm(id, own); return own end
 	local debts = ns.Debts
 	local claim = type(debts) == "table" and type(debts.OwnClaimName) == "function" and debts.OwnClaimName()
 	local previous = type(claim) == "string" and ns.RealmOf(claim)
@@ -2702,7 +2735,13 @@ end
 -- Startup
 ---------------------------------------------------------------------------
 
-local awaitingRealmIdentity = false
+local awaitingRealmIdentity, realmInitialized, playerLoggedIn = false, false, false
+local identitySession, identityRetryQueued = 0, false
+
+function ns.RealmIdentityReady()
+	return type(ns.realm) == "string" and ns.realm ~= "" and ns.realm ~= "?"
+		and type(ns.group) == "string" and ns.group ~= "" and ns.group ~= "?"
+end
 
 local function MigrateCharacterScope(db, store)
 	if ns.realm == "?" then return end
@@ -2722,24 +2761,74 @@ local function MigrateCharacterScope(db, store)
 	end
 end
 
--- UnitGUID can become available after ADDON_LOADED. Resolve it before any LOGIN
--- listeners start their transport or timers. The unknown store is left untouched.
+-- A native identity can arrive after PLAYER_LOGIN too. The initial unknown-scope
+-- INIT/LOGIN still make the UI and native collectors available; a later recovery
+-- changes scope without running those listeners (and their timers) twice.
 function ns.RecoverRealmIdentity()
-	if not awaitingRealmIdentity then return false end
+	if not ns.db or not ForeverClient() then return false end
 	local realm = ns.CurrentRealm()
-	if realm == "?" then return false end
+	if realm == "?" or (not awaitingRealmIdentity and realm == ns.realm) then return false end
+	local oldRealm, oldGroup = ns.realm, ns.group
+	ns.faction = ns.Faction()
 	ns.realm, ns.group = realm, ns.GroupOf(realm, ns.db)
 	ns.rdb = OpenStore(Stores(ns.db), ns.group)
 	MigrateCharacterScope(ns.db, ns.rdb)
+	ns.splitNames = nil
 	ns.me = ns.PlayerName()
 	awaitingRealmIdentity = false
 	ns.Log("native realm identity recovered: %s, census %s", ns.realm, ns.group)
-	ns.Fire("INIT")
+	if not realmInitialized then
+		realmInitialized = true
+		ns.Fire("INIT")
+	else
+		ns.Fire("REALM_IDENTITY_CHANGED", oldRealm, oldGroup)
+		ns.Fire("DATA_CHANGED")
+	end
 	return true
+end
+
+local function RetryRealmIdentity()
+	if not awaitingRealmIdentity or not playerLoggedIn or identityRetryQueued then return end
+	identityRetryQueued = true
+	local session = identitySession
+	ns.After(15, "native realm identity", function()
+		if session ~= identitySession then return end
+		identityRetryQueued = false
+		ns.RecoverRealmIdentity()
+		RetryRealmIdentity()
+	end)
+end
+
+local function NativeIdentityChanged()
+	if not ns.db or not ForeverClient() then return end
+	ns.RecoverRealmIdentity()
+	RetryRealmIdentity()
+end
+ns.RegisterEvent("PLAYER_ENTERING_WORLD", NativeIdentityChanged)
+ns.RegisterEvent("GUILD_ROSTER_UPDATE", NativeIdentityChanged)
+ns.RegisterEvent("UNIT_NAME_UPDATE", function(unit) if unit == "player" then NativeIdentityChanged() end end)
+
+-- A normal chat event carries the server's sender identity and GUID separately
+-- from its text. Only our exact native player GUID may supply our missing realm;
+-- another sender, a body containing a realm, or an addon message supplies nothing.
+local function NativeOwnChat(_, sender, _, _, _, _, _, _, _, _, _, senderGUID)
+	if not awaitingRealmIdentity or not ForeverClient() then return end
+	local id, ownGUID = NativeServerId()
+	sender, senderGUID = NativeString(sender), NativeString(senderGUID)
+	if not id or not ownGUID or senderGUID ~= ownGUID or not sender then return end
+	local realm = sender:match("%-([^%-]+)$")
+	if not ForeverRealmName(realm) then return end
+	RememberNativeRealm(id, realm)
+	NativeIdentityChanged()
+end
+for _, event in ipairs({ "CHAT_MSG_GUILD", "CHAT_MSG_SAY", "CHAT_MSG_PARTY", "CHAT_MSG_RAID" }) do
+	ns.RegisterEvent(event, NativeOwnChat)
 end
 
 ns.RegisterEvent("ADDON_LOADED", function(name)
 	if name ~= ADDON then return end
+	identitySession, identityRetryQueued = identitySession + 1, false
+	realmInitialized, playerLoggedIn = false, false
 	OlympusDB = OlympusDB or {}
 	local db = OlympusDB
 	for k, v in pairs(DEFAULTS) do
@@ -2776,7 +2865,7 @@ ns.RegisterEvent("ADDON_LOADED", function(name)
 	MigrateCharacterScope(db, R)
 	ns.rdb = R
 	awaitingRealmIdentity = ns.realm == "?" and ForeverClient()
-	if not awaitingRealmIdentity then ns.Fire("INIT") end
+	if not awaitingRealmIdentity then realmInitialized = true; ns.Fire("INIT") end
 end)
 
 -- Files added by an update only load once the game restarts: it reads the file list at
@@ -3055,10 +3144,12 @@ end
 
 ns.RegisterEvent("PLAYER_LOGIN", function()
 	ns.CheckFaction()
+	if playerLoggedIn then NativeIdentityChanged(); return end
+	playerLoggedIn = true
 	if awaitingRealmIdentity then
 		ns.RecoverRealmIdentity()
-		if awaitingRealmIdentity then
-			awaitingRealmIdentity = false
+		if not realmInitialized then
+			realmInitialized = true
 			ns.Fire("INIT")
 		end
 	end
@@ -3073,9 +3164,11 @@ ns.RegisterEvent("PLAYER_LOGIN", function()
 		ns.Log("not loaded until the game restarts: %s", table.concat(missing, ", "))
 		ns.Print(L.RESTART_NEEDED)
 	end
+	ns.splitNames = nil
 	ns.me = ns.PlayerName()
 	ns.Log("login as %s", ns.me)
 	ns.Fire("LOGIN")
+	RetryRealmIdentity()
 end)
 
 -- Held alerts (ns.Alert) come out once the player is out of the instance (a loading screen, a
