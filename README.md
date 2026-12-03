@@ -1938,7 +1938,17 @@ the Treasurer's realms, with the dues' button alone until that happens).
   parts he shows, as if it were the treasury's, until it updates. **The King, his Steward and
   the keepers should update to 1.1 first**; a 1.1 insider's Treasury tab names, in red, those
   heard lately still on 1.0.
-- **Dues (1.1)**: one fixed amount of gold a week that members send the Treasurer by trade or
+- **Dues and recorded payments**: on WoW: Forever, all mandatory tithes are cancelled,
+  including Olympus Prime. No current weekly payment button, unpaid-member filter,
+  dues-based removal, or new amount announcement is offered there. Voluntary native gold
+  trades and mail still enter the existing books and private receipt path. Historical amounts,
+  receipts, balances and contribution history are retained; paying changes no guild permission
+  or verification. The recorded-payments page links the existing private contribution history
+  for its authorized readers.
+
+  The following fixed-amount rules describe the retained accounting protocol and the legacy
+  controls on other supported clients, where the earlier dues behavior remains available.
+  **Legacy dues (1.1)**: one fixed amount of gold a week that members send the Treasurer by trade or
   mail, the same for everyone (1 gold until the King sets his; never a share of anyone's gold
   or loot). The King sets it on the dues page of the Treasury tab (his Steward too, in his name:
   dated, the newest wins, the King's on the same second); their addons repeat it, and only
@@ -1989,7 +1999,7 @@ the Treasurer's realms, with the dues' button alone until that happens).
     (the books keep each character's own weeks; the link is looked up each time a list is drawn).
     The table goes by the links the Treasurer's addon heard, a guild's page by the viewer's own
     addon: one that has not heard the link yet shows each character's own gold, as before.
-  - **Clearing a seat (a guild's Captains and Lord)**: on their own guild's list, one click
+  - **Legacy clients only, clearing a seat (a guild's Captains and Lord)**: on their own guild's list, one click
     filters the roster to whoever is under the amount this week (never someone the Treasurer's
     list can't tell yet: a list still coming, or cut). A click picks one name; under it,
     **Remove <name> from the guild** asks first, then makes the game's own removal of that one
@@ -2008,7 +2018,7 @@ the Treasurer's realms, with the dues' button alone until that happens).
     character last played. **Remove** shows only with the Treasurer's list of the last 10
     minutes, counted by the King's amount; with an older one, or one counted by another amount,
     it says so, and a removal confirmed anyway does nothing and asks again.
-  - **Send this week's dues**: a button on the Treasury tab, for every member on the
+  - **Legacy clients only, Send this week's dues**: a button on the Treasury tab, for every member on the
     Treasurer's realms (the tab is there for it even while the King shows the army nothing;
     a keeper has none: gold between keepers is a transfer). Its click fills in what the usual
     miss gets wrong, the person and the amount: with your mailbox open on its Send Mail tab, a
@@ -2021,10 +2031,14 @@ the Treasurer's realms, with the dues' button alone until that happens).
     Olympus depends on paying. With the gamepad interface it fills in nothing (the game's
     windows are its own there) and says what to send instead; where the game refuses the
     addon a trade's gold, it says so once and from then on tells you the amount to type.
-  - **Tithe notifications (1.6.5)**: automatic daily payment popups, mailbox/trade reminders and
+  - **Tithe cancellation and notifications (1.6.5)**: Forever's mandatory tithes are cancelled
+    for every guild, including Prime, independently of the voluntary-contributions rollout.
+    Its current payment and arrears controls, amount setting and amount broadcasts are disabled.
+    Authenticated older-client amount words remain readable as accounting metadata for receipts.
+    Automatic daily payment popups, mailbox/trade reminders and
     private missed-week notices to payers or guild masters are paused, including notices sent
     by an older client. Existing reminder preferences do not restart them; their inactive
-    controls are hidden. Manual payment, native payment receipts and private books remain
+    controls are hidden. Voluntary native payments, native payment receipts and private books remain
     available. An authentic change to a Federal Treasury correspondent's appointment still
     updates that role through the guild master's ordinary list.
   - **Five-week contribution history**: the actual King and the pinned Treasurer, not a role

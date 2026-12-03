@@ -326,6 +326,10 @@ function G.Delivered(to, text)
 end
 function G.SummaryLines(lines)
 	if not G.Keeper() then return end
+	if not D.Compulsory() then
+		lines[#lines + 1] = { text = L.DUES_CANCELLED, wrap = true }
+		return
+	end
 	lines[#lines + 1] = { text = L.DUESGRACE_HINT, wrap = true }
 	local R = ns.DuesRosterCheckpoints
 	for _, guild in ipairs(R and R.Scopes() or {}) do

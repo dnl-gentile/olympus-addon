@@ -1,5 +1,7 @@
 local _, ns = ...
 local L = ns.L
+L.DUES_RECORDS_TITLE = "Recorded payments"
+L.DUES_CANCELLED = "Mandatory tithes are cancelled, including Olympus Prime. Recorded payments remain available; contributions are voluntary."
 L.DUES_DAILY_PAYMENT = "Olympus Prime dues this week: %s."
 L.DUES_DAILY_GRACE = "One covered week below the amount preserves your grace. Missing receipt information does not mean an unpaid balance."
 L.CONTRIBUTIONS_TITLE = "Charitable Contributions"
@@ -33,6 +35,8 @@ L.DUESGRACE_SELF = "%s: another covered week is below the recorded amount (week 
 L.DUESGRACE_OFFICER = "Private Treasurer notice: %s has two or more covered weeks below the recorded amount (week %s, %s / %s). Not confirmed in the books is not proof of nonpayment. Check privately; no action is automatic."
 L.DUESGRACE_MORE = "Show more recorded weeks (%d)"
 if GetLocale and GetLocale() == "ptBR" then
+	L.DUES_RECORDS_TITLE = "Pagamentos registrados"
+	L.DUES_CANCELLED = "Os dízimos obrigatórios foram cancelados, inclusive na Olympus Prime. Os pagamentos registrados continuam disponíveis; as contribuições são voluntárias."
 	L.DUES_DAILY_PAYMENT = "Mensalidade da Olympus Prime nesta semana: %s."
 	L.DUES_DAILY_GRACE = "Uma semana com cobertura abaixo do valor mantém a tolerância. A falta de um recibo não confirma atraso."
 	L.CONTRIBUTIONS_TITLE = "Contribuições voluntárias"

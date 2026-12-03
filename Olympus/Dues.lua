@@ -98,9 +98,14 @@ Dues.MAX_OUTBOX = 300        -- whispers waiting on the Treasurer's client at mo
 Dues.REMOVE_FRESH = 600      -- a removal needs the Treasurer's list of the last 10 minutes
 Dues.PAGE = 25               -- rows shown, 25 more a click
 
--- Automatic tithe solicitations are paused. Saved local reminder preferences never
--- override this release policy; manual payment, native receipts and the books stay available.
+-- Forever's mandatory tithes, including Prime's, are cancelled. The same universal
+-- pause also silences unsolicited notices on older clients; preferences cannot undo it.
+-- Keep the books and native voluntary payment receipts, not a new weekly obligation.
 Dues.REMINDERS_ENABLED = false
+
+function Dues.Compulsory()
+	return not ns.OnForever() or Dues.REMINDERS_ENABLED == true
+end
 
 Dues.shown = nil             -- the guild opened on the dues page (nil: the page's own list)
 
@@ -233,6 +238,8 @@ local function PrimeGuild(guild)
 		and not ns.Secret(nil, guild) and ns.Fold(guild) == ns.KING_GUILD_FOREVER.Alliance
 end
 
+-- Retained ledger/contribution scope, also used by receipt and history protocols.
+-- This does not establish a current obligation: those paths ask Compulsory first.
 function Dues.MandatoryGuild(guild)
 	return not ContributionPolicy() or PrimeGuild(guild)
 end
@@ -342,6 +349,7 @@ end
 
 -- The King's client and his Steward's repeat his word (nothing before one of them gives it).
 function Dues.SendAmount(force)
+	if not Dues.Compulsory() then return false end
 	local w = ns.rdb and ns.rdb.duesAmount
 	if not ns.King.SetsLists() or type(w) ~= "table" or not tonumber(w.at) or not Copper(w.copper) then return false end
 	local now = ns.Now()
@@ -355,6 +363,7 @@ end
 -- The King (or his Steward) sets it: one amount for everyone, dated, from the next weekly reset
 -- (this week's stays: the word carries it). The author's Asmon's view: its own, on his screen alone.
 function Dues.SetAmount(input)
+	if not Dues.Compulsory() then ns.Print(L.DUES_CANCELLED); return false end
 	if not KingView() then return ns.Print(L.THRONE_ONLY_KING) end
 	local copper = ns.Treasury.ParseGold(input)
 	if not copper or copper < 1 or copper > Dues.MAX_AMOUNT then return ns.Print(L.DUES_AMOUNT_USAGE:format(Coins(Dues.MAX_AMOUNT))) end
@@ -384,6 +393,8 @@ end
 -- `before`, the amount of the week it was given in (a word without it: that week's as we had it).
 -- An older one heard on the King's or his Steward's client is answered with the newer one.
 function Dues.TakeAmount(copper, at, sender, before)
+	-- Keep authenticated older-client accounting metadata: native receipts still carry
+	-- its amount. Compulsory gates charging, setting and broadcasting, not old book facts.
 	copper, at = Copper(copper), tonumber(at)
 	if not copper or not at then return false end
 	if at > Clock() + ns.King.DATE_AHEAD then return false end
@@ -401,7 +412,7 @@ function Dues.TakeAmount(copper, at, sender, before)
 	ns.rdb.duesAmount = { copper = copper, at = at, before = before, from = ns.FullName(sender), t = ns.Now() }
 	Dues.KeepAmounts() -- (the running week's amount as known now, into the ledger's books: Konig's review of 1.1)
 	if was ~= copper or wasBefore ~= before then
-		if ns.King.IsKing() and ns.King.IsStewardName(sender) then
+		if Dues.Compulsory() and ns.King.IsKing() and ns.King.IsStewardName(sender) then
 			ns.Print(L.STEWARD_SET_DUES:format(ns.King.StewardLabel(sender), Coins(copper), Dues.DateLabel(week + 1)))
 		end
 		ns.Fire("TREASURY_CHANGED")
@@ -1467,6 +1478,7 @@ Dues.picked = nil            -- the member picked on our roster (his key), for t
 
 -- The player's rank may remove members: the game says so (a client that can't say: no).
 function Dues.CanRemove()
+	if not Dues.Compulsory() then return false end
 	if not Dues.MandatoryGuild(GetGuildInfo("player")) or not IsInGuild() or type(CanGuildRemove) ~= "function" then return false end
 	local ok, can = pcall(CanGuildRemove)
 	return ok and can and true or false
@@ -1724,6 +1736,13 @@ function Dues.Build(q)
 	if Dues.shown and not DuesScope(Dues.shown) then Dues.shown = nil end
 	if ns.DuesHistory and ns.DuesHistory.shown then return ns.DuesHistory.Build(q) end
 	local lines = { { text = Gold("< " .. (Dues.shown and SeesAll() and L.DUES_ALL_GUILDS or L.TREASURY_TITLE)), onClick = function() Dues.Back() end, gapAfter = true } }
+	if not Dues.Compulsory() then
+		lines[#lines + 1] = { header = true, text = L.DUES_RECORDS_TITLE }
+		Para(lines, L.DUES_CANCELLED)
+		local history = ns.DuesHistory and ns.DuesHistory.Link()
+		if history then lines[#lines + 1] = history end
+		return lines, L.TAB_TREASURY, L.DUES_RECORDS_TITLE
+	end
 	local amount = Dues.Amount()
 	lines[#lines + 1] = { header = true, text = L.DUES_TITLE:format(Dues.DateLabel(Dues.Week())), right = L.DUES_A_WEEK:format(Coins(amount)) }
 	-- A new amount waits for the next weekly reset: said, this week's stays.
@@ -1752,6 +1771,17 @@ end
 -- On top of the Treasury tab's summary: the button that fills in a member's own payment (#35),
 -- and the way to the dues for whoever may see them.
 function Dues.SummaryLines(lines)
+	if not Dues.Compulsory() then
+		Para(lines, L.DUES_CANCELLED)
+		if Dues.Pays() and Dues.PayerStatus() ~= "unknown" then
+			lines[#lines + 1] = { text = Grey(Dues.PaymentText()) }
+		end
+		if Dues.Sees() then
+			lines[#lines + 1] = { text = Gold("> " .. L.DUES_RECORDS_TITLE), gapAfter = true,
+				onClick = function() Dues.Open() end }
+		end
+		return
+	end
 	if Dues.Pays() then
 		local amount = Dues.Amount()
 		lines[#lines + 1] = { text = Gold(L.DUES_SEND:format(Coins(amount))), gapAfter = not Dues.Sees(), onClick = function() Dues.SendDues() end,
@@ -1786,8 +1816,8 @@ end
 -- The payer's click (#35): it fills in his mail or his trade, he presses Send or Trade
 ---------------------------------------------------------------------------
 
--- Who sends the dues: a member on the Treasurer's side, not a keeper (a keeper's gold to him is
--- the treasury's own moving, never a gift).
+-- Eligibility for native payment receipts: a member on the Treasurer's side, not a
+-- keeper (his gold is a transfer). A fixed-amount payment also checks Compulsory.
 function Dues.Pays() return Dues.Available() and not ns.Treasury.IsKeeper() end
 
 -- Where the mail goes: the Treasurer's mail character, pinned by name (where he asked the
@@ -1845,6 +1875,11 @@ function Dues.PayerStatus(week)
 end
 function Dues.PaymentText()
 	local status, copper = Dues.PayerStatus()
+	if not Dues.Compulsory() then
+		if status == "counted" or status == "partial" then return L.DUES_PAYER_COUNTED:format(Coins(copper)) end
+		if status == "sent" then return L.DUES_PAYER_SENT:format(Coins(copper)) end
+		return L.DUES_CANCELLED
+	end
 	if status == "counted" then return L.DUES_PAYER_COUNTED:format(Coins(copper)) end
 	if status == "partial" then return L.DUES_PAYER_PARTIAL:format(Coins(copper), Coins(Dues.Amount())) end
 	if status == "sent" then return L.DUES_PAYER_SENT:format(Coins(copper)) end
@@ -2224,6 +2259,7 @@ end
 -- addon. With the gamepad UI nothing of the game's windows is touched (its code there is the
 -- game's own, see Dialog.lua): the line says what to send.
 function Dues.SendDues() -- gp:mail-trade-fill
+	if not Dues.Compulsory() then return false end
 	if not Dues.Pays() then return false end
 	local amount, to = Dues.Amount(), Dues.MailTo()
 	local note = Dues.Note(Dues.Week(), GetGuildInfo("player"))
