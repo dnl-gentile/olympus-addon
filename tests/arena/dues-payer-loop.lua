@@ -28,6 +28,102 @@ local function Receipts(w)
 	return out
 end
 
+-- Prime on an actual Forever realm, with the Treasurer supplied by the signed-pins
+-- boundary. The beta's code pins cannot establish a Treasurer on this client.
+local function Forever()
+	local w = W.New({ compliance = "shipped" })
+	local where = { realm = "CAMWOWUS1Realm2PvE", guild = "OLYMPUS PRIME", money = 1000000 }
+	local p, t, mail = M.Client(w, W.NAMES.fighterA, where), M.Role(w, "treasurer", where), M.Role(w, "treasurerMail", where)
+	for _, c in ipairs({ p, t, mail }) do
+		c.ns.splitNames = true; c.ns.Comm.Hash36 = H.ns.Comm.Hash36
+		c.ns.SignedPins = function() return { treasurer = { Alliance = { t.name, mail.name } } } end
+		for _, file in ipairs({ "WeeklyBriefText", "DuesGraceText" }) do
+			assert(loadfile(H.ADDON_DIR .. "Locales/" .. file .. ".lua"))("Olympus", c.ns)
+		end
+		assert(w:As(c, c.ns.OnForever), "actual Forever identity")
+		eq(c.ns.Dues.REMINDERS_ENABLED, false, "the shipped policy remains paused")
+	end
+	return w, p, t, mail
+end
+
+test("tithe cancellation: Prime has no compulsory payment controls or dues-based removal", function()
+	local w, p, t = Forever()
+	w:As(p, function()
+		local D, lines = p.ns.Dues, {}
+		assert(D.Pays(), "Prime's native receipt path remains available")
+		D.SummaryLines(lines)
+		for _, line in ipairs(lines) do
+			assert(not (line.text or ""):find(p.ns.L.DUES_SEND:format(p.ns.Treasury.Coins(D.Amount())), 1, true), "no current dues solicitation")
+		end
+		p.globals.MailFrame:Show(); p.globals.SendMailFrame:Show()
+		eq(D.SendDues(), false, "an old button cannot fill a compulsory amount")
+		eq(#p.win.calls, 0, "neither mail nor trade is filled")
+		p.globals.CanGuildRemove = function() return true end
+		eq(D.CanRemove(), false, "native guild powers do not authorize dues-based removal after cancellation")
+	end)
+	w:As(t, function()
+		assert(t.ns.Dues.Sees(), "the actual Treasurer retains private book access")
+		local lines = t.ns.Dues.Build()
+		for _, row in ipairs(lines) do
+			assert(not row.key or not row.key:find("dues member", 1, true), "no current unpaid member rows")
+		end
+		for _, file in ipairs({ "Roster", "DuesGrace" }) do assert(loadfile(H.ADDON_DIR .. file .. ".lua"))("Olympus", t.ns) end
+		assert(t.ns.DuesGrace.Keeper(), "actual Prime Treasurer history view")
+		local history = { version = 1, weeks = {}, sent = {} }
+		t.ns.rdb.duesGrace = history
+		local grace = {}; t.ns.DuesGrace.SummaryLines(grace)
+		eq(#grace, 1); eq(grace[1].text, t.ns.L.DUES_CANCELLED, "no current arrears or grace quota UI")
+		eq(t.ns.rdb.duesGrace, history, "rendering the cancellation does not erase recorded history")
+	end)
+	M.NoErrors(w)
+end)
+
+test("tithe cancellation: amount announcements cannot create or renew a Forever obligation", function()
+	local w, p = Forever()
+	w:As(p, function()
+		local D, pins = p.ns.Dues, p.ns.SignedPins()
+		pins.king = { Alliance = { p.name } }
+		p.ns.SignedPins = function() return pins end
+		assert(p.ns.King.IsKing(), "even the actual signed King follows the cancellation")
+		local kept = { copper = 10000, before = 10000, at = w.clock - 100, from = p.name }
+		p.ns.rdb.duesAmount = kept
+		local sent = #w.sent
+		eq(D.SetAmount("2"), false)
+		eq(D.SendAmount(true), false)
+		eq(p.ns.rdb.duesAmount, kept, "the historical word is retained intact")
+		eq(D.TakeAmount(20000, w.clock, p.name, 10000), true, "authenticated legacy metadata remains readable for native receipts")
+		eq(p.ns.rdb.duesAmount.before, kept.copper, "the old week's accounting amount is retained")
+		eq(D.Compulsory(), false); eq(D.SendDues(), false, "legacy metadata cannot restore a charge")
+		eq(#w.sent, sent, "no compulsory amount word leaves the client")
+	end)
+	M.NoErrors(w)
+end)
+
+test("tithe cancellation: voluntary native gold retains its balance and private receipt", function()
+	local w, p, _, mail = Forever()
+	local balance = w:As(mail, function() mail.ns.Treasury.OpenBook(); return mail.ns.Treasury.Balance() end)
+	local note = w:As(p, p.ns.Dues.Note, nil, p.guild)
+	local i = w:Mail(p, mail, 100, note)
+	w:Take(mail, i); w:Run(8)
+	local status, copper = Status(w, p)
+	eq(status, "partial"); eq(copper, 100, "a small voluntary gift is still positive native evidence")
+	local book = w:As(mail, mail.ns.Treasury.BookOf, mail.name)
+	assert(book and #book.lines > 0, "the native payment stays in the ledger")
+	eq(book.lines[#book.lines].money, 100)
+	eq(w:As(mail, mail.ns.Treasury.Balance, book), balance + 100, "the received balance is preserved")
+	eq(#w:As(p, p.ns.Dues.PayerReceiptFacts), 1, "the payer's native receipt is retained")
+	eq(#Receipts(w), 1)
+	w:As(p, function()
+		local receipt = p.ns.L.DUES_PAYER_COUNTED:format(p.ns.Treasury.Coins(100))
+		eq(p.ns.Dues.PaymentText(), receipt, "show the receipt without implying a compulsory remainder")
+		local lines, found = {}, false
+		p.ns.Dues.SummaryLines(lines)
+		for _, line in ipairs(lines) do if line.text and line.text:find(receipt, 1, true) then found = true end end
+		assert(found, "the voluntary receipt remains visible")
+	end)
+	M.NoErrors(w)
+end)
+
 test("Dues payer loop: real manual mail success is sent, actual gold intake alone produces a private counted receipt", function()
 	local w, p, _, mail = Setup()
 	local note = Intent(w, p)
