@@ -1,6 +1,6 @@
 # Standalone Olympus FX Lab
 
-The installable addon lives in [OlympusFxLab](OlympusFxLab). Its [player guide](OlympusFxLab/README.txt OlympusFxLab/LICENSE.txt) covers the effect tuner, panel designer and live Olympus interface studio.
+The installable addon lives in [OlympusFxLab](OlympusFxLab). Its [player guide](OlympusFxLab/README.txt) covers the effect tuner, panel designer and live Olympus interface studio.
 
 From the Olympus repository root, run the offline checks:
 
