@@ -1888,7 +1888,9 @@ function Channels.Receive(dist, sender, text, now, checked)
 		local membership, relay = ns.FederationMembership, ns.Relay
 		if not checked and membership and m.tier == "A" and not Ignored(sender)
 			and (not relay or not relay.HopTrusted or relay.HopTrusted()) then
-			membership.Request(sender, m.guild, function() Channels.Receive(dist, sender, text, nil, true) end)
+			-- Preserve arrival time: a delayed proof must not turn spaced legitimate
+			-- lines into a new same-tick flood. Duplicate relay copies share one hold.
+			membership.Request(sender, m.guild, function() Channels.Receive(dist, sender, text, now, true) end, text)
 		end
 		return false, "federation"
 	end
