@@ -57,8 +57,8 @@ local function Client(saved)
 		for _, e in ipairs(self.events) do if e[1] == event then n = n + 1 end end
 		return n
 	end
-	function state:Chat(sender, guid, text)
-		self:Emit("CHAT_MSG_GUILD", text or "hello", sender, "", "", "", "", 0, 0, "", 0, 0, guid)
+	function state:Chat(sender, guid, text, event)
+		self:Emit(event or "CHAT_MSG_GUILD", text or "hello", sender, "", "", "", "", 0, 0, "", 0, 0, guid)
 	end
 	function state:Retry()
 		for i, t in ipairs(self.timers) do
@@ -199,4 +199,31 @@ test("realm recovery native: changed native realm and repeated character load ke
 	c:Emit("ADDON_LOADED", "Olympus"); c:Emit("PLAYER_LOGIN")
 	eq(c.ns.group, "ForeverRP"); eq(c:Count("INIT"), 2); eq(c:Count("LOGIN"), 2)
 	eq(c.ns.db.realms.ForeverPvP, pvp)
+end)
+
+
+test("realm recovery native channel: an own server-stamped channel echo recovers an unknown identity without repeating login", function()
+	local c = Client()
+	c:Emit("ADDON_LOADED", "Olympus"); c:Emit("PLAYER_LOGIN")
+	c:Chat("Lida Fenn-" .. REALM, c.guid, "ordinary channel text", "CHAT_MSG_CHANNEL")
+	eq(c.ns.realm, REALM); eq(c.ns.me, "Lida Fenn-" .. REALM)
+	eq(c.ns.db.nativeRealmNames[8999], REALM)
+	eq(c:Count("INIT"), 1); eq(c:Count("LOGIN"), 1)
+	eq(c:Count("REALM_IDENTITY_CHANGED"), 1)
+	c:Chat("Lida Fenn-" .. REALM, c.guid, "a repeated native echo", "CHAT_MSG_CHANNEL")
+	eq(c:Count("REALM_IDENTITY_CHANGED"), 1)
+end)
+
+test("realm recovery native channel: peer GUIDs, body claims and contradictory mappings supply no own realm", function()
+	local c = Client()
+	c:Emit("ADDON_LOADED", "Olympus"); c:Emit("PLAYER_LOGIN")
+	c:Chat("Other Player-" .. REALM, "Player-8999-00000002", "same native server id", "CHAT_MSG_CHANNEL")
+	c:Chat("Lida Fenn-" .. REALM, "Player-8998-00000001", "different native server id", "CHAT_MSG_CHANNEL")
+	c:Chat("Lida Fenn", c.guid, "claiming " .. REALM, "CHAT_MSG_CHANNEL")
+	eq(c.ns.realm, "?"); eq(c.ns.db.nativeRealmNames, nil)
+	eq(c:Count("REALM_IDENTITY_CHANGED"), 0)
+	c.ns.db.nativeRealmNames = { [8999] = false }
+	c:Chat("Lida Fenn-" .. REALM, c.guid, "native echo after a conflict", "CHAT_MSG_CHANNEL")
+	eq(c.ns.realm, "?"); eq(c.ns.db.nativeRealmNames[8999], false)
+	eq(c:Count("REALM_IDENTITY_CHANGED"), 0)
 end)

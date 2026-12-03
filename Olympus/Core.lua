@@ -2821,7 +2821,7 @@ local function NativeOwnChat(_, sender, _, _, _, _, _, _, _, _, _, senderGUID)
 	RememberNativeRealm(id, realm)
 	NativeIdentityChanged()
 end
-for _, event in ipairs({ "CHAT_MSG_GUILD", "CHAT_MSG_SAY", "CHAT_MSG_PARTY", "CHAT_MSG_RAID" }) do
+for _, event in ipairs({ "CHAT_MSG_GUILD", "CHAT_MSG_SAY", "CHAT_MSG_PARTY", "CHAT_MSG_RAID", "CHAT_MSG_CHANNEL" }) do
 	ns.RegisterEvent(event, NativeOwnChat)
 end
 
