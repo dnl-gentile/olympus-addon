@@ -1889,3 +1889,52 @@ test("census realm recovery: an old batched notification cannot flush a new real
 	current.fn()
 	eq(w.fires, 1)
 end)
+
+test("census linked-store callbacks: a manual merge keeps batched changes live across A to B to A", function()
+	local w = RecoveryCensusWorld()
+	local first = w.ns.rdb
+	w.D.ChangedSoon()
+	local notify = w.timers[#w.timers]
+	-- Core.LinkRealms replaces the selected store and calls ChangedNow, without
+	-- a native identity event: these logical contexts intentionally coalesce.
+	w.ns.rdb, w.ns.group = { guilds = {}, seen = {} }, "Launchpve+Launchrp"
+	w.D.ChangedNow(); w.D.ChangedSoon()
+	notify.fn()
+	eq(w.fires, 2, "the current merged-store change cannot be suppressed by a discarded old notification")
+	w.D.ChangedSoon()
+	local nextNotify = w.timers[#w.timers]
+	assert(nextNotify ~= notify, "the previous notification cleared its pending flag")
+	w.ns.rdb, w.ns.group = first, "Launchpve"
+	w.D.ChangedNow(); w.D.ChangedSoon()
+	nextNotify.fn()
+	eq(w.fires, 4, "returning to the first store still publishes the current dirty view")
+	notify.fn(); eq(w.fires, 4, "completed callbacks have no dirty work to publish twice")
+end)
+
+test("census linked-store callbacks: a pending global answer uses merged rows and does not remain pending forever", function()
+	local w = RecoveryCensusWorld()
+	assert(w.D.ReceiveGlobalCensus("CHANNEL", "Late-Realm", ("CG~1~Q~%d~0~0"):format(w.clock)))
+	local answer = w.timers[#w.timers]
+	eq(answer.where, "global census answer")
+	w.ns.rdb, w.ns.group = { guilds = { ["Olympus Merged"] = { total = 300, online = 20, avgLevel = 30,
+		t = w.clock, st = w.clock, zones = {}, from = "Launchpve" } }, seen = {} }, "Launchpve+Launchrp"
+	w.D.ChangedNow()
+	answer.fn()
+	eq(#w.sent, 2, "claim and fresh merged census follow the existing delayed answer")
+	assert(w.sent[2]:find("Olympus Merged,300,20", 1, true), "the callback builds from the current merged rows")
+	assert(not w.sent[2]:find("Olympus Dawn", 1, true), "old store rows are never captured as the answer")
+	w.clock = w.clock + w.D.GLOBAL_ANSWER_GAP + 1
+	local count = #w.timers
+	assert(w.D.ReceiveGlobalCensus("CHANNEL", "Later-Realm", ("CG~1~Q~%d~0~0"):format(w.clock)))
+	eq(#w.timers, count + 1, "a completed answer cannot permanently suppress future queries")
+end)
+
+test("census linked-store callbacks: already queued physical census payloads remain bound to their original store", function()
+	local w = RecoveryCensusWorld()
+	assert(w.D.SendGlobalCensus())
+	local permit = w.permits[1]
+	w.ns.rdb, w.ns.group = { guilds = {}, seen = {} }, "Launchpve+Launchrp"
+	w.D.ChangedNow()
+	local allowed, why = permit.permit(permit.owner, permit.key, "CHANNEL", nil)
+	eq(allowed, false); eq(why, "scope")
+end)

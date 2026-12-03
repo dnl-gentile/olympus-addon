@@ -39,9 +39,12 @@ local revision, notifyQueued, notifyDirty = 0, false, false
 -- to the context that scheduled it; the periodic collectors remain installed once.
 local censusEpoch = 0
 local function CensusAfter(seconds, where, fn)
-	local epoch, store = censusEpoch, ns.rdb
+	local epoch = censusEpoch
 	ns.After(seconds, where, function()
-		if epoch == censusEpoch and store == ns.rdb then fn() end
+		-- Native identity changes cancel this work and reset its pending flags.
+		-- LinkRealms merges logical stores without changing that identity: its
+		-- callbacks must still clear flags and build fresh payloads from the merge.
+		if epoch == censusEpoch then fn() end
 	end)
 end
 local unseen = {} -- the rows taken since DATA_CHANGED last went out (emptied each time it does)
