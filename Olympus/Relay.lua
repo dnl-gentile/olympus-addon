@@ -834,7 +834,7 @@ function Relay.Out(parts, logged, done, key, urgent, options, anyway, at, copied
 		-- reporter branch) or another relay's RM naming us as its client stamped us, are this line,
 		-- and were handed to the guild a second time, shown to us again under the other stamp.
 		for _, p in ipairs(parts) do
-			if ToGuild("L", ns.me, p) then Seen(ns.ShortName(ns.me), p) end
+			if ToGuild("L", ns.me, p, nil, options and options.guard) then Seen(ns.ShortName(ns.me), p) end
 		end
 	end
 	if not sure then
@@ -1019,13 +1019,14 @@ function Relay.GuildWordAllowed(guild, word)
 	return not Relay.FEDERATION_WORDS[word:sub(1, 2)] or ns.SharedGuildAllowed(guild)
 end
 
-ToGuild = function(flag, origin, text, census)
+ToGuild = function(flag, origin, text, census, sendGuard)
 	if not IsInGuild() then return false end
 	local options
-	if Relay.FEDERATION_WORDS[text:sub(1, 2)] then
+	if sendGuard or Relay.FEDERATION_WORDS[text:sub(1, 2)] then
 		local guild = GetGuildInfo("player")
 		local function Guard()
-			return not ns.SharedToolsActive() or (guild == GetGuildInfo("player") and Relay.GuildWordAllowed(guild, text) and ns.SharedToolsHere())
+			return (not sendGuard or sendGuard() == true) and (not ns.SharedToolsActive()
+				or (guild == GetGuildInfo("player") and Relay.GuildWordAllowed(guild, text) and ns.SharedToolsHere()))
 		end
 		if not Guard() then return false end
 		options = { guard = Guard }
@@ -3746,6 +3747,7 @@ function Relay.BugLines(maxBytes)
 			flight and (" sending %s to %s %d/%d"):format(tostring(flight.word), tostring(flight.name), flight.index, #flight.batches) or "")
 	end)
 	Part("tree", function() return mesh.Module(ns.RelayTree, "Stats") end)
+	Part("membership", function() return mesh.Module(ns.FederationMembership, "Stats") end)
 	Part("census", function() return mesh.Module(ns.Data, "CensusStats") end)
 	Part("fallback", function() return mesh.Module(ns.RelayFallback, "Stats") end)
 	return out
@@ -3755,13 +3757,15 @@ Relay.ResetHooks[#Relay.ResetHooks + 1] = function() -- (the mesh's)
 	mesh.census = nil
 end
 
--- Tests: a clean slate.
-function Relay.Reset()
+-- Clear runtime transport state. A scope change preserves the recovered store.
+function Relay.Reset(reason)
+	local held = {}
+	if reason then for i, entry in ipairs(pending) do held[i] = entry end end
 	wipe(offline); wipe(verified); wipe(pinged); wipe(reporters); wipe(seen); wipe(pending); wipe(budget)
 	seenCount, lastRegister, holding, flushing, lastGlobal = 0, -math.huge, false, false, -math.huge
 	lastVerifyAsk = -math.huge
 	wipe(presentedMem); wipe(refused); wipe(relayVersion); wipe(presentedTo); wipe(rulesSent) -- (1.5.4)
-	if type(ns.rdb) == "table" then ns.rdb.relayPresented = nil end
+	if not reason and type(ns.rdb) == "table" then ns.rdb.relayPresented = nil end
 	denied, lastRulesAsk, lastRulesSend, listed, listedFrom = nil, -math.huge, -math.huge, nil, nil
 	wipe(snapshotTransfers); wipe(crownSent); wipe(kingSent); wipe(crownLayer); wipe(grantSent); wipe(presented)
 	crownBucket.tokens, crownBucket.at = 0, -math.huge
@@ -3777,4 +3781,7 @@ function Relay.Reset()
 	for k in pairs(stats) do stats[k] = 0 end
 	hop, hopSender = nil, nil -- (1.5.5)
 	for _, fn in ipairs(Relay.ResetHooks) do fn() end
+	for _, entry in ipairs(held) do
+		if entry.done then ns.SafeCall("relay scope changed", entry.done, false, reason) end
+	end
 end

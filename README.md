@@ -142,6 +142,19 @@ A missing local record still needs a valid verifier's copy. A member's claimed a
 old census total or a guild-start clock cannot create an approval, and an older approval cannot
 replace a retained revocation.
 
+On 1.6.5, ordinary cross-guild chat can wait for a native membership witness instead of losing
+the first lines during the lookup. The viewer's guild caretaker is asked first; an existing,
+authenticated day-to-day official is the fallback on a retry, in both guilds. Each acting witness
+must have a fresh complete native roster. The official fallback needs updated witness clients;
+older clients keep their caretaker-only route. This confirms membership only: it grants no officer
+chat rank, verification authority or new program role. Native proofs still expire after 90
+seconds and are invalidated by revocation, moderation, privacy or scope changes. At most three
+query rounds run within 180 seconds, with 24 identities and 64 deferred packets per identity;
+duplicate chat copies share a hold. No accepted native witness means no line is admitted.
+The membership counters in `/oly bug` distinguish waiting, replayed, expired and capacity-limited
+lookups. A later native realm identification rebuilds chat queues and elections without another
+login; packets belonging to the old scope are cancelled, and saved facts are preserved.
+
 ### Not in Olympus yet?
 First it asks the obvious question: *"<Your Guild>? Disband immediately. What are you
 doing?"* If you are in no guild, Olympus opens the **Join Olympus** page on your first login

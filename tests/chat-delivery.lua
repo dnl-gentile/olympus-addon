@@ -55,6 +55,56 @@ local function WithMember(fn)
 	if not ok then error(err, 0) end
 end
 
+test("chat recovery (1.6.5): a held line retains its live guard through the relay and its queued guild copy", function()
+	WithMember(function()
+		GetChannelName = function() return 5 end
+		local C, _, sent = extra.RelayWorld("Plain Writer-CAMWOWUS2Realm7PvE", "Olympus II")
+		C.Comm.JoinChannel()
+		local allowed, completed, outcome = true, 0, nil
+		local word = "M1~A~Olympus II~981~WA~a guarded line waiting for a relay"
+		eq(C.Comm.SendChat(word, function(ok) completed, outcome = completed + 1, ok end, "guarded line", function() return allowed end), true)
+		C.Comm.Pump()
+		assert(C.Relay.Stats().pending > 0, "the relay holds the line after the chat lane drains")
+		allowed = false
+		C.Relay.HandleAck("WHISPER", "Max Ran-CAMWOWUS2Realm1PvE", "RY~1.6.5")
+		for _ = 1, 100 do C.Comm.Pump() end
+		for _, packet in ipairs(sent) do
+			assert(not packet.msg:find("a guarded line waiting for a relay", 1, true), "a revoked queued line reaches neither guild nor relay")
+		end
+		eq(completed, 1); eq(outcome, false)
+	end)
+end)
+
+test("chat recovery (1.6.5): late native realm identity resets old queues and elections without installing another ticker", function()
+	WithMember(function()
+		GetChannelName = function() return 5 end
+		local C, deliver, sent = extra.RelayWorld("Plain Writer-CAMWOWUS2Realm7PvE", "Olympus II")
+		C.Comm.JoinChannel()
+		deliver("GUILD", "Old Peer", "H1~1.6.5~Realm~p~~~R~N")
+		C.Comm.isReporter, C.Comm.isRegistrant = true, true
+		local finished, why = 0, nil
+		C.Relay.Out({ "X1~old realm held word" }, false, function(_, reason) finished, why = finished + 1, reason end)
+		C.Comm.Send("GUILD", "X1~old queued scope", nil, true)
+		for i = 1, 4 do C.Relay.HandOn("P", "Old Reporter", "X1~old guild lane " .. i, true) end
+		C.clock = C.clock + 30
+		C.realm, C.group = "CAMWOWUS1Realm3PvE", "ForeverPvE"
+		local heldBook = { preserved = true }
+		C.rdb = { council = { names = { ["max ran"] = "Max Ran" }, realm = C.realm }, relayPresented = heldBook }
+		local tickers = 0; for _ in pairs(C.timers) do tickers = tickers + 1 end
+		C.Comm.RealmChanged()
+		eq(C.Comm.loginAt, C.clock); eq(C.Comm.isReporter, nil); eq(C.Comm.isRegistrant, nil)
+		eq(C.Comm.PeerCount(), 0); eq(finished, 1); eq(why, "moved")
+		eq(C.rdb.relayPresented, heldBook, "existing saved facts of the recovered scope are preserved")
+		local after = 0; for _ in pairs(C.timers) do after = after + 1 end
+		eq(after, tickers)
+		for _ = 1, 100 do C.Comm.Pump() end
+		for _, packet in ipairs(sent) do
+			assert(not packet.msg:find("old realm held word", 1, true) and not packet.msg:find("old queued scope", 1, true))
+			assert(not packet.msg:find("old guild lane", 1, true), "queue completions cannot refill the old scope while it resets")
+		end
+	end)
+end)
+
 -- (The check of the lane: this test's title said the census words keep coming, and nothing looked.
 -- They did not: the lane's burst of 60 took every whisper for its first minute and a half.)
 test("chat delivery (1.5.5): a burst of Olympus chat lines through a relay with 46 reporters reaches every reporter, each line once, while census words keep their share of the relay's whispers", function()

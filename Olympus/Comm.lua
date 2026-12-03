@@ -1021,12 +1021,13 @@ end
 
 -- Peer elections, delayed reports and queued work belong to one guild session.
 -- An Olympus-to-Olympus move keeps the channel, but must not keep that session.
-SyncGuild = function()
+SyncGuild = function(scopeChanged)
 	local guild = GetGuildInfo("player")
-	if guild == peerGuild then return end
+	if guild == peerGuild and not scopeChanged then return end
 	peerGuild = guild
 	guildSession = guildSession + 1
 	guildAsm, outsiderAsm, whisperAsm = Codec.NewAssembler(), Codec.NewAssembler(), Codec.NewAssembler()
+	if scopeChanged then asm = Codec.NewAssembler() end
 	wipe(peers); wipe(peerRealm); wipe(peerVersion); wipe(peerSealed); wipe(peerZone); wipe(peerBank)
 	wipe(peerLane); wipe(peerLaneUsable); wipe(peerRelay); wipe(peerHandoff)
 	wipe(heardOwn); wipe(benched)
@@ -1041,8 +1042,8 @@ SyncGuild = function()
 	stats.asked, stats.askSkipped = 0, 0
 	-- Moving between Olympus guilds invalidates the old guild session; leaving the
 	-- federation keeps the established public completion reason, "left".
-	DropQueue(ns.IsMember() and "guild" or "left")
-	DropChat("left")
+	DropQueue(scopeChanged and "moved" or (ns.IsMember() and "guild" or "left"))
+	DropChat(scopeChanged and "moved" or "left")
 end
 
 -- GitHub #34: the chat parts written for another channel than the one we are on now are dropped
@@ -1152,7 +1153,7 @@ local function SendChatPart()
 	-- there, relay or none (Relay.Out: our guild has it at once, the line waits for a relay); its
 	-- callback hears how it went once, when it left or was dropped ("norelay" past HOLD_FOR).
 	if Forever() then
-		SendThroughRelay({ item.msg }, true, item.done, nil, true)
+		SendThroughRelay({ item.msg }, true, item.done, nil, true, item.guard and { guard = item.guard } or nil)
 		return
 	end
 	local sent = SendNow("CHANNEL", item.msg, true)
@@ -2778,6 +2779,21 @@ function Comm.CheckMembership()
 	DropQueue("left")
 	DropChat("left")
 end
+
+-- A native identity may become available after LOGIN. Re-enter the new scope
+-- through the existing handlers/tickers, even when guild/channel names match.
+function Comm.RealmChanged()
+	-- Empty the relay's feeders before queue completions run: an old census
+	-- completion must not refill Comm with another old-scope guild fragment.
+	if ns.Relay and type(ns.Relay.Reset) == "function" then ns.Relay.Reset("moved") end
+	SyncGuild(true)
+	Comm.loginAt, Comm.joinedAt = ns.Now(), nil
+	if not ns.IsMember() then return end
+	Comm.JoinChannel()
+	Comm.Hello(true)
+	Comm.AskCensus(true)
+end
+ns.On("REALM_IDENTITY_CHANGED", Comm.RealmChanged)
 
 -- Quiet presence turned off (Core.lua): our hello at once, so our guildmates count us again (the
 -- census we may report follows at its own pace, MaybeBroadcast).

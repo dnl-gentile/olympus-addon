@@ -6,11 +6,13 @@ local REALM = "CAMWOWUS1Realm1PvE"
 local function Name(short) return short .. "-" .. REALM end
 local VIEWER, SUBJECT, STRANGER = Name("Black Cypress"), Name("Blue Pine"), Name("Grey Oak")
 local FIRST, OTHER = Name("Red Pearl"), Name("Green Moss")
+local OFFICIAL, OTHER_OFFICIAL = Name("Gold Birch"), Name("White Willow")
 
 local function World()
-	local w = { now = 1800000000, rev = 70, queue = {}, people = {}, holds = {} }
+	local w = { now = 1800000000, rev = 70, queue = {}, people = {}, holds = {}, timers = {} }
 	local members = { [ALPHA] = { [VIEWER] = 4, [FIRST] = 0 }, [BETA] = { [SUBJECT] = 5, [OTHER] = 0 } }
 	local keepers = { [ALPHA] = FIRST, [BETA] = OTHER }
+	w.officials = {}
 	w.members = members
 	local function Client(name, guild)
 		local c = { me = name, group = "ForeverPvE", faction = "Alliance", realm = REALM, events = {} }
@@ -28,21 +30,25 @@ local function World()
 		}
 		c.FederationProgram = {
 			EnrollmentRevision = function() return w.rev end,
-			Role = function(who, g) return keepers[g] == who and "caretaker" or nil end,
+			Role = function(who, g)
+				if keepers[g] == who then return "caretaker" end
+				if w.officials[g] == who and members[g][who] == 1 then return "official" end
+			end,
 			LocalEnrollment = function() return members[guild][name] and guild or nil end,
 			IsEnrolled = function(g) return keepers[g] ~= nil end,
-			Roleholders = function(g) return keepers[g] end,
+			Roleholders = function(g) return keepers[g], w.officials[g] end,
 			Caretakers = function() return keepers end,
 		}
 		c.SafeCall = function(_, fn, ...) return fn(...) end
-		c.After = function() end
+		c.After = function(delay, _, callback) w.timers[#w.timers + 1] = { at = w.now + delay, callback = callback } end
 		c.On = function(event, callback) c.events[event] = callback end
 		c.RegisterEvent = c.On
 		c.Comm = {
 			Handle = function() end,
-			Whisper = function(peer, word, _, _, logged, _, options)
+			Whisper = function(peer, word, _, urgent, logged, _, options)
 				eq(logged, false, "witnesses are private addon whispers")
-				w.queue[#w.queue + 1] = { sender = name, peer = peer, word = word, guard = options.guard }
+				if c.refuse then return false end
+				w.queue[#w.queue + 1] = { sender = name, peer = peer, word = word, guard = options.guard, urgent = urgent }
 				return true
 			end,
 		}
@@ -53,11 +59,25 @@ local function World()
 	w.viewer, w.viewerClient = Client(VIEWER, ALPHA)
 	w.first, w.firstClient = Client(FIRST, ALPHA)
 	w.other, w.otherClient = Client(OTHER, BETA)
+	function w.WithOfficials()
+		w.officials[ALPHA], w.officials[BETA] = OFFICIAL, OTHER_OFFICIAL
+		members[ALPHA][OFFICIAL], members[BETA][OTHER_OFFICIAL] = 1, 1
+		_, w.officialClient = Client(OFFICIAL, ALPHA)
+		_, w.otherOfficialClient = Client(OTHER_OFFICIAL, BETA)
+		w.people[FIRST], w.people[OTHER] = nil, nil -- offline, still present in their native guild rosters
+	end
 	function w.Deliver()
 		local packet = table.remove(w.queue, 1)
 		if not packet or not packet.guard() then return false end
 		local recipient = w.people[packet.peer]
 		return recipient and recipient.FederationMembership.Receive("WHISPER", packet.sender, packet.word) or false
+	end
+	function w.Advance(seconds)
+		w.now = w.now + seconds
+		local timers = w.timers; w.timers = {}
+		for _, timer in ipairs(timers) do
+			if timer.at <= w.now then timer.callback() else w.timers[#w.timers + 1] = timer end
+		end
 	end
 	return w
 end
@@ -84,6 +104,153 @@ test("federation membership witness: regular member uses a bound direct query an
 	eq(w.viewer.Receive("WHISPER", OTHER, reply.word), false, "nonce is one use")
 	w.now = w.now + 90
 	eq(w.viewer.Allowed(SUBJECT, BETA), false, "proof expires on the roster's server clock")
+end)
+
+test("federation membership recovery: exact authenticated officials attest native membership when both guild masters are offline", function()
+	local w, replayed = World(), 0; w.WithOfficials()
+	eq(w.viewer.Request(SUBJECT, BETA, function() replayed = replayed + 1 end), true)
+	eq(w.queue[1].peer, FIRST, "caretaker remains the preferred first route")
+	eq(w.Deliver(), false, "the caretaker is offline")
+	w.Advance(45)
+	assert(w.queue[1], "a bounded second round exists while the first caretaker stays offline")
+	eq(w.queue[1].peer, OFFICIAL, "the second round uses only the exact authenticated official")
+	eq(w.Deliver(), true); eq(w.queue[1].peer, OTHER_OFFICIAL)
+	eq(w.Deliver(), true); eq(w.queue[1].peer, VIEWER)
+	eq(w.Deliver(), true); eq(replayed, 1); eq(w.viewer.Allowed(SUBJECT, BETA), true)
+	w.members[BETA][OTHER_OFFICIAL] = 2
+	eq(w.viewer.Allowed(SUBJECT, BETA), false, "demotion invalidates an already held official witness immediately")
+	w.members[BETA][OTHER_OFFICIAL] = 1
+	eq(w.viewer.Allowed(SUBJECT, BETA), false, "restoring a role cannot revive an invalidated old proof")
+end)
+
+test("federation membership recovery: stale, revoked, rank-two and ambiguous official witnesses never release a packet", function()
+	for _, reason in ipairs({ "stale", "revoked", "rank-two", "ambiguous", "offline" }) do
+		local w, replayed = World(), 0; w.WithOfficials()
+		assert(w.viewer.Request(SUBJECT, BETA, function() replayed = replayed + 1 end))
+		w.Deliver(); w.Advance(45)
+		eq(w.Deliver(), true)
+		if reason == "stale" then w.otherOfficialClient.stale = true
+		elseif reason == "rank-two" then w.members[BETA][OTHER_OFFICIAL] = 2
+		elseif reason == "ambiguous" then w.officials[BETA] = STRANGER
+		elseif reason == "offline" then w.people[OTHER_OFFICIAL] = nil end
+		if reason == "revoked" then
+			eq(w.Deliver(), true, "a native witness was queued before revocation")
+			w.members[BETA][OTHER_OFFICIAL] = nil
+		end
+		eq(w.Deliver(), false, reason .. ": no stale or unauthorized witness leaves the queue")
+		eq(w.viewer.Allowed(SUBJECT, BETA), false, reason); eq(replayed, 0, reason)
+	end
+end)
+
+test("federation membership recovery: duplicate copies share a bounded deferred action and new realm identity cancels the lookup", function()
+	local w, replayed = World(), 0
+	for _ = 1, 20 do
+		eq(w.viewer.Request(SUBJECT, BETA, function() replayed = replayed + 1 end, "same packet"), true)
+	end
+	for i = 1, 8 do
+		eq(w.viewer.Request(SUBJECT, BETA, function() replayed = replayed + 1 end, "other packet " .. i), true)
+	end
+	eq(w.Deliver(), true); eq(w.Deliver(), true); eq(w.Deliver(), true)
+	eq(replayed, 9, "duplicate relay copies cannot consume the callback allowance")
+	assert(w.viewer.Request(STRANGER, BETA))
+	w.viewerClient.events.REALM_IDENTITY_CHANGED()
+	w.Advance(300)
+	eq(w.viewer.Allowed(SUBJECT, BETA), false); eq(replayed, 9)
+	eq(w.Deliver(), false, "an old-scope request cannot leave later")
+end)
+
+test("federation membership recovery: delayed native authorization delivers spaced chat lines once without an artificial burst", function()
+	local w = World()
+	local undo, recorded = {}, {}
+	local function Set(t, key, value)
+		local old = t[key]; undo[#undo + 1] = function() t[key] = old end; t[key] = value
+	end
+	local ok, err = pcall(function()
+		Set(ns, "db", { accord = { v = ns.ACCORD_VERSION, yes = true }, addonChat = true, blocked = {}, log = {}, chatWarned = { A = true } })
+		Set(ns, "rdb", {})
+		Set(ns, "FederationMembership", w.viewer)
+		Set(ns, "SharedToolsHere", function() return true end)
+		Set(ns, "SharedToolsActive", function() return true end)
+		Set(ns, "SharedGuildAllowed", function(guild) return guild == ALPHA or guild == BETA end)
+		Set(ns, "SharedPeerAllowed", function(name, guild) return w.viewer.Allowed(name, guild) end)
+		Set(ns.Roster, "MyRank", function() return 4 end)
+		Set(ns.Roster, "RankOf", function(name) if name == VIEWER then return 4 end end)
+		Set(ns.Data, "ClaimGuild", function() return true end)
+		Set(ns.Data, "AuthorizedRank", function() end)
+		Set(ns.Channels, "Frame", function() end)
+		Set(_G, "GetGuildInfo", function() return ALPHA end)
+		Set(_G, "GetTime", function() return w.now end)
+		Set(ns, "RecordChat", function(tier, author, text)
+			if tier == "A" and author == SUBJECT then recorded[#recorded + 1] = text end
+		end)
+		for i = 1, 32 do
+			local word = ns.Codec.EncodeChat("A", BETA, 8510 + i, "", "deferred native line " .. i)
+			eq(select(2, ns.Channels.Receive("CHANNEL", SUBJECT, word, w.now)), "federation")
+			w.Advance(1.5)
+		end
+		eq(#recorded, 0, "no unproven line appears")
+		for _ = 1, 20 do if #w.queue == 0 then break end; w.Deliver() end
+		eq(#recorded, 32, "legitimate sender cadence survives the complete fallback round")
+		for i = 1, 32 do eq(recorded[i], "deferred native line " .. i) end
+		local restricted = ns.Codec.EncodeChat("C", BETA, 8600, "", "membership grants no officer rank")
+		eq(ns.Channels.Receive("CHANNEL", SUBJECT, restricted, w.now), false)
+		eq(#recorded, 32)
+	end)
+	for i = #undo, 1, -1 do undo[i]() end
+	if not ok then error(err, 0) end
+end)
+
+test("federation membership recovery: deferred actions have a hard per-identity bound", function()
+	local w, replayed = World(), 0
+	for i = 1, 64 do
+		eq(w.viewer.Request(SUBJECT, BETA, function() replayed = replayed + 1 end, "packet " .. i), true)
+	end
+	eq(w.viewer.Request(SUBJECT, BETA, function() replayed = replayed + 1 end, "overflow"), false)
+	eq(w.viewer.Stats().held, 64); eq(w.viewer.Stats().full, 1)
+	eq(w.Deliver(), true); eq(w.Deliver(), true); eq(w.Deliver(), true)
+	eq(replayed, 64); eq(w.viewer.Stats().waiting, 0)
+end)
+
+test("federation membership recovery: a busy queue keeps the first packet beyond fifteen seconds and every bounded deferred line", function()
+	local w, replayed = World(), {}
+	for i = 1, 6 do
+		local line = i
+		eq(w.viewer.Request(SUBJECT, BETA, function() replayed[#replayed + 1] = line end), true)
+	end
+	w.Advance(20)
+	eq(w.Deliver(), true, "the original query is still valid after a normal queued-send delay")
+	eq(w.Deliver(), true); eq(w.Deliver(), true)
+	eq(#replayed, 6, "every held legitimate line survives the one lookup")
+	for i = 1, 6 do eq(replayed[i], i, "arrival order is retained") end
+	eq(w.viewer.Allowed(SUBJECT, BETA), true)
+	w.Advance(90)
+	eq(w.viewer.Allowed(SUBJECT, BETA), false, "recovery never extends a native witness's ninety-second lifetime")
+end)
+
+test("federation membership recovery: a rejected local enqueue retains the packet and retries within a bounded lookup", function()
+	local w, replayed = World(), 0
+	w.viewerClient.refuse = true
+	eq(w.viewer.Request(SUBJECT, BETA, function() replayed = replayed + 1 end), true, "true means retained, not delivered")
+	eq(#w.queue, 0)
+	w.viewerClient.refuse = false; w.Advance(8)
+	eq(#w.queue, 1, "capacity becoming available retries the retained query")
+	eq(w.queue[1].urgent, true, "small control words do not wait behind ordinary census transfers")
+	eq(w.Deliver(), true); eq(w.Deliver(), true); eq(w.Deliver(), true)
+	eq(replayed, 1)
+	w.Advance(300); eq(#w.queue, 0, "a fulfilled lookup never starts another query")
+end)
+
+test("federation membership recovery: absent replies expire without trusting a claim or retaining callbacks forever", function()
+	local w, replayed = World(), 0
+	eq(w.viewer.Request(SUBJECT, BETA, function() replayed = replayed + 1 end), true)
+	local first = w.queue[1]
+	for _ = 1, 8 do w.Advance(45) end
+	assert(#w.queue <= 3, "at most three network rounds for a lookup")
+	eq(first.guard(), false, "the original query expires absolutely")
+	eq(w.viewer.Allowed(SUBJECT, BETA), false); eq(replayed, 0)
+	w.queue = {}; eq(w.viewer.Request(SUBJECT, BETA, function() replayed = replayed + 1 end), true)
+	eq(w.Deliver(), true); eq(w.Deliver(), true); eq(w.Deliver(), true)
+	eq(replayed, 1, "expired callbacks do not replay with a later nonce")
 end)
 
 test("federation membership witness: roster, consent, quiet and policy changes block queued witnesses", function()
