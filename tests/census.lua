@@ -1857,3 +1857,35 @@ test("census realm recovery: witnesses heard on the old channel cannot form new-
 	w.D.ReceiveGroupCensus("CHANNEL", "Third-Realm", Say(w, { { "ForeignRealm", "Alliance", 3000, 2500 } }))
 	eq(w.D.Groups().characters, 3000, "the normal two-person policy still works")
 end)
+
+
+test("census realm recovery: invalidate summaries before transport reset without notifying the UI mid-transition", function()
+	local w = RecoveryCensusWorld()
+	local before = w.D.Revision()
+	local checked = false
+	w.ns.On("REALM_IDENTITY_CHANGED", function()
+		eq(w.fires, 0, "later listeners must finish before Core notifies views")
+		assert(w.D.Revision() > before, "summary caches already invalidated")
+		checked = true
+	end)
+	RecoverCensus(w, { guilds = {}, seen = {} })
+	eq(checked, true)
+	w.ns.Fire("DATA_CHANGED")
+	eq(w.fires, 1, "the lifecycle owner sends one final notification")
+end)
+
+
+test("census realm recovery: an old batched notification cannot flush a new realm's pending data", function()
+	local w = RecoveryCensusWorld()
+	w.D.ChangedSoon()
+	local old = w.timers[#w.timers]
+	RecoverCensus(w, { guilds = {}, seen = {} })
+	w.D.ChangedSoon()
+	local current = w.timers[#w.timers]
+	eq(current.where, "census changed", "the new realm can schedule its own update")
+	assert(current ~= old)
+	old.fn()
+	eq(w.fires, 0, "old callbacks cannot consume the new realm's dirty flag")
+	current.fn()
+	eq(w.fires, 1)
+end)
