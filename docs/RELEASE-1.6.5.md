@@ -4,7 +4,9 @@
 
 - Recover a native realm identity discovered after login, without repeating addon initialization. This restores the corresponding saved realm context and restarts network discovery rather than remaining permanently in the unknown context. No realm ID mapping is guessed.
 - Recover cross-guild chat while a fresh native membership witness is being obtained: bounded retries, retained distinct lines, duplicate suppression and original arrival times. An already authenticated day-to-day guild official can serve as the narrow membership fallback when caretakers are offline. This grants neither rank nor guild approval.
-- Cancel old-scope census queries, packets, membership proofs and relay sessions when the native realm changes. Preserve saved approvals and valid dated observations; queries and collectors are not installed twice.
+- Cancel old-scope census queries, packets, membership proofs and relay sessions when the native realm changes. Request a fresh native roster and reapply checked bundled or local leadership lists to the recovered context. Preserve newer saved approvals and valid dated observations; queries and collectors are not installed twice.
+- Exclude relay candidates whose existing native or signed metadata proves they belong to another region. Unknown bootstrap routes remain available, and ordinary provisional relays keep their bounded census-only role.
+- Explain shared-chat unavailability accurately for recognized Olympus members, instead of misidentifying them as outsiders. The underlying access checks remain in place.
 - Keep automatic tithe reminders silent, including legacy overdue notices. Mandatory tithe collection stays paused on Forever, including Prime; historical records, receipts and voluntary accounting remain available.
 - Use verified office marks in Olympus chat, including the High Council dragon and chosen icon. Cover names, hidden identities, net-off, preferences and gamepad transitions retain their privacy rules. Ordinary members receive no additional star.
 - Add a Council/news bulletin and event-planning view. Public visibility and existing High Council editing permissions remain separate.
