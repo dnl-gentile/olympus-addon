@@ -35,6 +35,15 @@ Data.MAX_GUILDS = 300
 -- at once, before it takes its place, as every report did before 1.2.1.
 Data.NOTIFY_GAP = 1
 local revision, notifyQueued, notifyDirty = 0, false, false
+-- Core may discover the native realm after INIT/LOGIN. One-off network work belongs
+-- to the context that scheduled it; the periodic collectors remain installed once.
+local censusEpoch = 0
+local function CensusAfter(seconds, where, fn)
+	local epoch, store = censusEpoch, ns.rdb
+	ns.After(seconds, where, function()
+		if epoch == censusEpoch and store == ns.rdb then fn() end
+	end)
+end
 local unseen = {} -- the rows taken since DATA_CHANGED last went out (emptied each time it does)
 function Data.Revision() return revision end
 local function Tell()
@@ -196,7 +205,7 @@ local function CleanSavedReport(name, g, now)
 	return true
 end
 
-ns.On("INIT", function()
+local function PrepareSavedReports()
 	local now = ns.Now()
 	for name, g in pairs(ns.rdb.guilds) do
 		if not CleanSavedReport(name, g, now) then
@@ -258,7 +267,8 @@ ns.On("INIT", function()
 		seen[pair[1]] = nil
 		if type(old) ~= "table" or (e.t or 0) > (old.t or 0) then seen[pair[2]] = e end
 	end
-end)
+end
+ns.On("INIT", PrepareSavedReports)
 
 -- Olympus guilds seen online with /who (census Refresh, Join screen), per realm:
 -- [guild] = { online = players seen, capped = more may be online, t }. Kept apart from the
@@ -1479,8 +1489,10 @@ function Data.SendGlobalCensus()
 	-- the channel's lane alone, and only while this client still holds what it sent as (a trusted
 	-- relay's trust, or a member's membership).
 	local key = "census-global"
+	local epoch, store, group = censusEpoch, ns.rdb, ns.group
 	return ns.Comm.SendChunked(payload, false, "CHANNEL", nil, { owner = Data, key = key,
 		permit = function(_, guardKey, dist, target)
+			if epoch ~= censusEpoch or store ~= ns.rdb or group ~= ns.group then return false, "scope" end
 			if guardKey ~= key or dist ~= "CHANNEL" or target ~= nil then return false, "lane" end
 			if trusted and not GlobalTrusted(ns.me) then return false, "trust" end
 			if not trusted and not GlobalMember() then return false, "member" end
@@ -1523,7 +1535,7 @@ local function AnswerAsk(body, now)
 	globalAnswerPending = true
 	local heardAt = globalLastHeard
 	local delay = trusted and math.random(2, 9) or (Data.MEMBER_ANSWER_AFTER + math.random(0, Data.MEMBER_ANSWER_SPREAD))
-	ns.After(delay, "global census answer", function()
+	CensusAfter(delay, "global census answer", function()
 		globalAnswerPending = false
 		if ns.Now() - globalLastAnswered < Data.GLOBAL_ANSWER_GAP then return end
 		if GlobalTrusted(ns.me) then
@@ -2237,8 +2249,10 @@ function Data.SayGroupCensus()
 	if not payload then return false end
 	local trusted = GlobalTrusted(ns.me)
 	local key = (attest and "census-attest" or "census-groups") .. (origin and ":" .. origin or "")
+	local epoch, store, group = censusEpoch, ns.rdb, ns.group
 	local accepted = ns.Comm.SendChunked(payload, false, "CHANNEL", nil, { owner = Data, key = key,
 		permit = function(_, guardKey, dist, target)
+			if epoch ~= censusEpoch or store ~= ns.rdb or group ~= ns.group then return false, "scope" end
 			if guardKey ~= key or dist ~= "CHANNEL" or target ~= nil then return false, "lane" end
 			if trusted and not GlobalTrusted(ns.me) then return false, "trust" end
 			if not trusted and not GlobalMember() then return false, "member" end
@@ -2620,8 +2634,10 @@ function Data.SayGroupDetails()
 		local known = heard and heard.here == GroupKey(OurFaction(), GroupField(ns.group) or "?") and heard.body == body
 		if body ~= "" and not known then
 			local payload = ("CX~2~S~%d~%s~%s~%s"):format(ns.Now(), e.group, e.faction, body)
+			local epoch, store, group = censusEpoch, ns.rdb, ns.group
 			return ns.Comm.SendChunked(payload, false, "CHANNEL", nil, { owner = Data, key = "census-group-details",
 				permit = function(_, guardKey, dist, target)
+					if epoch ~= censusEpoch or store ~= ns.rdb or group ~= ns.group then return false, "scope" end
 					return guardKey == "census-group-details" and dist == "CHANNEL" and target == nil and GlobalMember(), "member"
 				end }) == true
 		end
@@ -3032,7 +3048,7 @@ function Data.CensusStats()
 end
 
 local function SaySoon()
-	ns.After(math.random(0, Data.GROUP_SAY_SPREAD), "census groups", function()
+	CensusAfter(math.random(0, Data.GROUP_SAY_SPREAD), "census groups", function()
 		ns.SafeCall("census groups", Data.SayGroupCensus)
 		ns.SafeCall("census group details", Data.SayGroupDetails)
 		if not groupTicker then
@@ -3045,7 +3061,7 @@ local function SaySoon()
 	end)
 end
 
-ns.On("INIT", function()
+local function PrepareCensusStore()
 	Data.MigrateCensusScope()
 	local store, now = GlobalStore(), ns.Now()
 	for key, e in pairs(store) do
@@ -3067,20 +3083,42 @@ ns.On("INIT", function()
 			end
 		end
 	end
-	if ns.Comm and ns.Comm.Handle then ns.Comm.Handle("CG", Data.ReceiveGlobalCensus) end
 	TrimGlobal()
-	ns.After(20, "global census ask", Data.AskGlobalCensus)
-	-- (1.4.0) Once more after the evening's first minutes, when more of the army is on.
-	ns.After(20 + Data.GLOBAL_ASK_AGAIN, "global census ask again", Data.AskGlobalCensus)
-	ns.Every(Data.GLOBAL_ASK_EVERY, "global census ask", Data.AskGlobalCensus)
-	-- Every server's numbers: foreign origins leave promptly in bounded turns after login;
-	-- unchanged origins repeat at most once per half hour. Own looks are kept at logout/sampling.
-	if ns.Comm and ns.Comm.Handle then ns.Comm.Handle("CX", Data.ReceiveGroupCensus) end
-	-- (1.5.5) The author's checked looks (QA): taken by every 1.5.5 client, ignored by older ones.
-	if ns.Comm and ns.Comm.Handle then ns.Comm.Handle("QA", Data.ReceiveAttest) end
 	PruneGroups(now)
 	PruneDetails(now)
-	ns.After(Data.GROUP_SAY_AFTER, "census groups", SaySoon)
+end
+local function ScheduleCensus()
+	CensusAfter(20, "global census ask", Data.AskGlobalCensus)
+	-- Once more after the evening's first minutes, when more of the army is on.
+	CensusAfter(20 + Data.GLOBAL_ASK_AGAIN, "global census ask again", Data.AskGlobalCensus)
+	CensusAfter(Data.GROUP_SAY_AFTER, "census groups", SaySoon)
+end
+ns.On("INIT", function()
+	PrepareCensusStore()
+	if ns.Comm and ns.Comm.Handle then
+		ns.Comm.Handle("CG", Data.ReceiveGlobalCensus)
+		ns.Comm.Handle("CX", Data.ReceiveGroupCensus)
+		ns.Comm.Handle("QA", Data.ReceiveAttest)
+	end
+	ScheduleCensus()
+	ns.Every(Data.GLOBAL_ASK_EVERY, "global census ask", Data.AskGlobalCensus)
+end)
+
+ns.On("REALM_IDENTITY_CHANGED", function()
+	censusEpoch = censusEpoch + 1
+	-- Drop only session caches and suppression. Saved reports/approvals stay in their
+	-- own realm store, and valid account-wide foreign observations remain available.
+	unseen, repeats, heard, senderGuild, lastLocal = {}, {}, {}, {}, nil
+	globalLastAnswered, globalLastHeard, globalAnswerPending, answersHeard = 0, 0, false, {}
+	groupHeard, groupHeardLedger, groupWitness = {}, {}, {}
+	portableCursor, portableSent, legacySent = 0, {}, -math.huge
+	attestCursor, attestSent, attestHeard = 0, {}, {}
+	detailWitness, detailHeard, detailCursor, signTried = {}, {}, 0, {}
+	PrepareSavedReports()
+	PrepareCensusStore()
+	Data.ResetEvening()
+	ScheduleCensus()
+	Data.ChangedNow()
 end)
 
 -- Tonight's count (1.1, Fern's #16): this client's own view of the evening, from the reports it
