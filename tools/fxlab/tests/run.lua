@@ -2,6 +2,8 @@
 local fixture = dofile("tests/fixtures/forever-api.lua")
 local root = "tools/fxlab/OlympusFxLab/"
 local all, methods, ns = {}, {}, {}
+local dragCapture, cancelledDrags
+cancelledDrags = 0
 local function noop() end
 local function widget(kind,name,parent,template)
 	assert(fixture.widgets[kind],kind)
@@ -32,7 +34,18 @@ function methods:GetEffectiveScale() return (self.scale or 1)*(self.parent and s
 function methods:GetHeight() return self.h end
 function methods:GetWidth() return self.w end
 function methods:Hide()
-	if self.shown then self.shown=false; if self.scripts.OnHide then self.scripts.OnHide(self) end end
+	if self.shown then
+		self.shown=false
+		-- Native mouse capture ends when its dragged widget is hidden. The live Panel designer
+		-- exposed this lifecycle: its grip hid itself from OnDragStart, unlike the movable layer.
+		-- Model that cancellation here; a direct pair of script calls cannot exercise capture.
+		if dragCapture==self then
+			dragCapture=nil
+			cancelledDrags=cancelledDrags+1
+			if self.scripts.OnDragStop then self.scripts.OnDragStop(self) end
+		end
+		if self.scripts.OnHide then self.scripts.OnHide(self) end
+	end
 end
 function methods:Show() self.shown=true; if self.scripts.OnShow then self.scripts.OnShow(self) end end
 function methods:IsShown() return self.shown end
@@ -55,6 +68,15 @@ all[#all].scripts.OnEvent(nil,"ADDON_LOADED","OlympusFxLab")
 local M, db=ns.PanelLayout,OlympusFxLabDB
 local function press(frame,event)
 	assert(frame.scripts[event],event)(frame)
+end
+local function beginDrag(frame)
+	assert(frame:IsShown() and not dragCapture,"one visible widget owns mouse drag capture")
+	if frame.scripts.OnMouseDown then press(frame,"OnMouseDown") end
+	dragCapture=frame
+	press(frame,"OnDragStart")
+end
+local function endDrag(frame)
+	if dragCapture==frame then dragCapture=nil; press(frame,"OnDragStop") end
 end
 local function find(kind,value,parent)
 	for _,o in ipairs(all) do
@@ -90,6 +112,37 @@ SlashCmdList.OLYMPUSFXLAB(" panels ")
 local ed=assert(OlympusFxLabPanels)
 assert(ed.shown and #db.panelLayout==3 and ed.scale)
 local original=db.panelLayout
+-- The live regression used a new button, leaving the three original layers untouched.
+click("+ button",ed)
+local panelButton=db.panelLayout[4]
+local buttonView
+for _,o in ipairs(all) do
+	if o.scripts.OnMouseDown and o.text and o.text.value==panelButton.value then buttonView=o; break end
+end
+assert(buttonView)
+cursorX,cursorY=40,60
+beginDrag(buttonView)
+cursorX,cursorY=72,44
+press(ed,"OnUpdate")
+endDrag(buttonView)
+assert(panelButton.x==96 and panelButton.y==64,"the actual layer handlers still move the button")
+local corner=find("Button","+")
+local cancelledBefore=cancelledDrags
+cursorX,cursorY=100,100
+beginDrag(corner)
+cursorX,cursorY=135,80
+press(ed,"OnUpdate")
+assert(panelButton.w==205 and panelButton.h==68,"the captured resize grip changes width and height on update")
+assert(dragCapture==corner,"the active grip keeps native drag capture after refresh and update")
+cursorX,cursorY=170,55
+press(ed,"OnUpdate")
+assert(panelButton.w==275 and panelButton.h==118,"a second update continues the same resize gesture")
+endDrag(corner)
+assert(not dragCapture and cancelledDrags==cancelledBefore,"release ends the resize without hiding its active grip")
+assert(panelButton.x==96 and panelButton.y==64,"resize preserves the layer's position")
+click("Remove",ed)
+assert(db.panelLayout==original and #original==3,"the regression leaves the original design intact")
+cursorX,cursorY=0,0
 click("+ atlas",ed)
 local art=db.panelLayout[4]
 assert(art.kind=="atlas")

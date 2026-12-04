@@ -2163,7 +2163,8 @@ local function SendCatchUp(name, k, since, tie, legacy, cutoff, replay)
 		return ns.Comm.Whisper(name, "NL~1~q~" .. B36(since), nil, false, false, nil, { owner = Count, guard = Guard })
 	end
 	catch.seq = (catch.seq or 0) + 1
-	catch.salt = catch.salt or Count.random(0, 2147483647)
+	-- Lua 5.1's integer u-l+1 overflows for 0..INT_MAX; keep the nonce's span within INT_MAX.
+	catch.salt = catch.salt or Count.random(1, 2147483647)
 	local id = B36(Clock()) .. B36(catch.salt) .. B36(catch.seq)
 	local page = { k = k, id = id, scope = scope, since = since, tie = tie, cutoff = cutoff, replay = replay,
 		slots = {}, keys = {}, count = 0, high = 0 }

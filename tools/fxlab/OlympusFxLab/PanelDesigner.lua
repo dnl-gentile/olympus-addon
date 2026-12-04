@@ -128,14 +128,17 @@ refresh = function()
 	for i=#items+1,#views do views[i]:Hide() end
 	local o = items[selected]
 	for key,field in pairs(fields) do field:SetText(o and tostring(o[key]) or "") end
-	grip:Hide()
 	styleButton:SetText(o and ("Style: "..o.style) or "Style")
 	if o then
-		grip:ClearAllPoints()
-		grip:SetPoint("BOTTOMRIGHT",views[selected],"BOTTOMRIGHT")
-		grip:SetFrameLevel(canvas:GetFrameLevel()+M.limit+2)
+		-- The grip owns mouse capture while resizing. Hiding it here ends that drag;
+		-- its existing anchor already follows the layer as move() changes its size.
+		if not (gesture and gesture.resize) then
+			grip:ClearAllPoints()
+			grip:SetPoint("BOTTOMRIGHT",views[selected],"BOTTOMRIGHT")
+			grip:SetFrameLevel(canvas:GetFrameLevel()+M.limit+2)
+		end
 		grip:Show()
-	end
+	else grip:Hide() end
 	info:SetText(o and ("Layer %d of %d  ·  %s"):format(selected,#items,o.kind) or "Empty canvas")
 end
 local function add(kind)

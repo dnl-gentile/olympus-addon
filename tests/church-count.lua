@@ -3630,6 +3630,46 @@ local function LedgerMessages(w, cl, version, subtype)
 	return out
 end
 
+test("Church ledger v2 Tick: the catch-up nonce avoids the Lua 5.1 signed integer range overflow", function()
+	local w, c = LedgerPageWorld()
+	Give(w, c.a2, "Range Recruit", "Mira Wells", 2)
+	w:Run(2)
+	local salts = 0
+	c.a1.Count.random = function(a, b)
+		if b ~= 2147483647 then return a end
+		salts = salts + 1
+		-- Lua 5.1 lmathlib.c computes u-l+1 as an int before multiplying by its random fraction:
+		-- https://www.lua.org/source/5.1/lmathlib.c.html . Model a middle draw and signed 32-bit
+		-- wrap, rather than this world's usual random(a)=a, which hid the unsafe 2^31 interval.
+		-- This is a native-library boundary model, not a claim to have probed WoW's implementation.
+		return math.floor(0.5 * bit.tobit(b - a + 1)) + a
+	end
+	w:ClearSent()
+	w:Act(c.a1, c.a1.Count.Tick, w.clock)
+	eq(salts, 1, "the real Tick creates its catch-up nonce")
+	local requests = LedgerMessages(w, c.a1, 2, "q")
+	eq(#requests, 1, "one modern catch-up request leaves the client")
+	assert(requests[1].msg:match("^NL~2~q~[0-9a-z]+~ForeverPvE:Alliance~"), "the nonce remains in the existing wire format")
+	eq(requests[1].target, A2)
+	eq(Joins(w, c.a1, "Mira Wells", "a"), 1, "the actual peer response still recovers the record once")
+end)
+
+for _, edge in ipairs({ "lower", "upper" }) do
+	test("Church ledger v2 Tick: the " .. edge .. " random endpoint still sends a valid catch-up nonce", function()
+		local w, c = LedgerPageWorld()
+		c.a1.Count.random = function(a, b)
+			if b == 2147483647 then return edge == "lower" and a or b end
+			return a
+		end
+		w:ClearSent()
+		w:Act(c.a1, c.a1.Count.Tick, w.clock)
+		local requests = LedgerMessages(w, c.a1, 2, "q")
+		eq(#requests, 1)
+		assert(requests[1].msg:match("^NL~2~q~[0-9a-z]+~ForeverPvE:Alliance~"))
+		eq(requests[1].target, A2)
+	end)
+end
+
 test("Church ledger v2 proves every distinct row before moving past a silently lost packet", function()
 	local w, c = LedgerPageWorld()
 	Give(w, c.a2, "Silent Reca", "Mira Wells", 2)
