@@ -2117,6 +2117,8 @@ local function InClick(C, fn)
 	if not ok then error(err, 0) end
 end
 
+assert(loadfile(ROOT .. "tests/prat-chat-marks.lua"))(test, eq, Session, GP)
+
 test("council bulletin: census cards, narrow layout, event planning and both input transitions", function()
 	local C, ns = Session(true)
 	GP.Covers("council-bulletin")

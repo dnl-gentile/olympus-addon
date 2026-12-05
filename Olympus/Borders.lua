@@ -1705,7 +1705,7 @@ local function ChatMarkOf(name, sender, guild)
 			text = again
 		end
 	end
-	return text .. name
+	return name:find(text, 1, true) and name or text .. name
 end
 
 -- The coin before a sender's name: worked out once per sender between two emptyings, as his mark
@@ -1725,6 +1725,7 @@ end
 
 -- Blizzard's callback: the name to show, or nil for the name as it was (an error is nil too).
 function Borders.ChatFilter(event, name, text, sender)
+	if not ns.Gate.Allowed("chat-marks") then return end -- gp:chat-marks
 	if not chatOn or not CHAT_EVENTS[event] then return nil end
 	local ok, out = pcall(ChatMarkOf, name, sender, CHAT_GUILD_EVENTS[event] == true)
 	if not ok then return nil end
@@ -1744,17 +1745,50 @@ function Borders.ChatForget() chatMarks, chatKept, chatBadges, badgesKept = {}, 
 
 function Borders.ChatEnabled() return not (ns.db and ns.db.chatMarks == false) end
 
+-- Prat 3.9.117 rebuilds a player link from sections after Prat_PreAddMessage.
+-- Its LL section opens the link. Keep its PLAYER and the original event arguments intact.
+local PRAT_PART = "OLYMPUSMARK"
+local pratPart, pratHooked = false, false
+
+local function PratMark(message, event)
+	if Secret(message, event) or type(message) ~= "table" or type(event) ~= "string" then return end
+	local player, args = message.PLAYER, message.ARGS
+	if Secret(player, args) or type(player) ~= "string" or player == "" or type(args) ~= "table" then return end
+	local text, sender = args[1], args[2]
+	if Secret(text, sender) then return end
+	local shown = Borders.ChatFilter(event, player, text, sender)
+	if shown and #shown > #player then message[PRAT_PART] = shown:sub(1, #shown - #player) end
+end
+
+local function PratLine(_, message, _, event) -- gp:chat-marks
+	if not ns.Gate.Allowed("chat-marks") then return end
+	if chatOn then pcall(PratMark, message, event) end
+end
+
+local function PratHook() -- gp:chat-marks
+	if not ns.Gate.Allowed("chat-marks") then return end
+	if pratHooked then return end
+	local P = rawget(_G, "Prat")
+	if type(P) ~= "table" or type(P.RegisterMessageItem) ~= "function" or type(P.RegisterChatEvent) ~= "function" then return end
+	if not pratPart then
+		pratPart = pcall(P.RegisterMessageItem, PRAT_PART, "LL", "after")
+		if not pratPart then return end
+	end
+	pratHooked = pcall(P.RegisterChatEvent, Borders, "Prat_PreAddMessage", PratLine)
+end
+
 -- Whether the game's chat shows them now, and registering the callback the first time it may
 -- (once a session: it is never removed, turning them off clears chatOn).
 function Borders.ChatRefresh() -- gp:chat-marks
 	Borders.ChatForget()
-	local pad = not ns.Gate.Allowed("chat-marks")
+	if not ns.Gate.Allowed("chat-marks") then chatOn = false; return false end
 	local CFU = rawget(_G, "ChatFrameUtil")
 	local api = type(CFU) == "table" and type(CFU.AddSenderNameFilter) == "function"
-	if not chatHooked and api and Borders.ChatEnabled() and not pad then
+	if not chatHooked and api and Borders.ChatEnabled() then
 		chatHooked = pcall(CFU.AddSenderNameFilter, Borders.ChatFilter) == true
 	end
-	chatOn = chatHooked and Borders.ChatEnabled() and not pad
+	chatOn = chatHooked and Borders.ChatEnabled()
+	if chatOn then PratHook() end
 	return chatOn
 end
 function Borders.ChatShown() return chatOn end
@@ -1795,7 +1829,7 @@ function Borders.ChatStatusLine()
 	local CFU = rawget(_G, "ChatFrameUtil") -- gp:lookups
 	if not (type(CFU) == "table" and type(CFU.AddSenderNameFilter) == "function") then return "none (no ChatFrameUtil.AddSenderNameFilter)" end
 	local state = chatOn and "on" or (not Borders.ChatEnabled() and "off (/oly chatmarks on)" or (ns.GamepadUI() and "hidden with the gamepad UI" or "not registered yet"))
-	return ("%s  |  %d senders worked out%s"):format(state, chatKept, chatPreview and ("  |  preview " .. chatPreview) or "")
+	return ("%s  |  %d senders worked out%s%s"):format(state, chatKept, pratHooked and "  |  Prat" or "", chatPreview and ("  |  preview " .. chatPreview) or "")
 end
 
 ---------------------------------------------------------------------------
@@ -1805,6 +1839,9 @@ end
 ns.On("LOGIN", function()
 	Borders.ChatRefresh()
 	ns.Every(Borders.CHAT_FORGET, "chat marks", Borders.ChatForget)
+end)
+ns.RegisterEvent("ADDON_LOADED", function(name)
+	if chatOn and name == "Prat-3.0" then PratHook() end
 end)
 ns.On("COUNCIL_MASK_CHANGED", function() Borders.ChatForget() end)
 -- The census, the council's lists or our guild changing: worked out again.
