@@ -1923,6 +1923,110 @@ test("1.5.9 recruiting ranking: a report a keeper on 1.5.8 dropped unread goes t
 	eq(Outbox(c.wes), 0, "Aldric's receipt")
 end)
 
+-- Issue #120: a local queue refusal used the one attempt to a keeper not heard to serve the
+-- ranking yet, although no word went out. The actual outbox must stay retryable in that login.
+local function RefusedReportWorld()
+	local w = World.New({ apostles = { A1 } })
+	local keeper, witness = w:Client(A1), w:Client("Wes Brook")
+	Loud(keeper); Loud(witness)
+	witness.c.db.sessions = 1
+	w:Run(3600)
+	w:Presence()
+	local receive = keeper.handlers.NE
+	keeper.handlers.NE = nil -- No receipt or NE capability word until a test restores this handler.
+	return w, keeper, witness, receive
+end
+
+test("1.6.6 recruiting outbox: a refused enqueue does not spend a keeper's once-per-login attempt", function()
+	local w, keeper, witness, receive = RefusedReportWorld()
+	local whisper, attempts = witness.c.Comm.Whisper, 0
+	witness.c.Comm.Whisper = function(target, text, key, urgent, logged, done, options)
+		if text:match("^NE~1~w~") then
+			attempts = attempts + 1
+			if attempts == 1 then return false end -- Admission refusal, without a callback.
+		end
+		return whisper(target, text, key, urgent, logged, done, options)
+	end
+	Recruit(w, World.GUILD, "Ivo Plain", "New Guy", 1)
+	w:ReadLog(witness)
+	eq(attempts, 1)
+	eq(SentTo(w, witness, A1, "w"), 0)
+	eq(Outbox(witness), 1)
+	local report = witness.c.rdb.recruits.out[1]
+	eq(report.to[Key(A1)], nil, "a rejected enqueue spends no saved attempt or cooldown")
+	eq(w:As(witness, witness.RR.Flush), 1, "retry without relogging or waiting an hour")
+	eq(SentTo(w, witness, A1, "w"), 1)
+	eq(report.to[Key(A1)].n, 1)
+	eq(Outbox(witness), 1, "enqueue success is not the keeper's receipt")
+	eq(w:As(witness, witness.RR.Flush), 0, "an accepted attempt keeps its cooldown")
+	keeper.handlers.NE = receive
+	w:Run(6)
+	eq(Rec(w, keeper, "New Guy", "Ivo Plain").wk[1], Key(witness.name))
+	eq(Outbox(witness), 0, "only the actual keeper's acknowledgement clears the report")
+end)
+
+test("1.6.6 recruiting outbox: a queued report that later fails locally becomes retryable", function()
+	local w, _, witness = RefusedReportWorld()
+	local whisper, failed = witness.c.Comm.Whisper
+	witness.c.Comm.Whisper = function(target, text, key, urgent, logged, done, options)
+		if text:match("^NE~1~w~") and not failed then
+			failed = done
+			return true -- Accepted into Comm's queue; the API has not sent it yet.
+		end
+		return whisper(target, text, key, urgent, logged, done, options)
+	end
+	Recruit(w, World.GUILD, "Ivo Plain", "New Guy", 1)
+	w:ReadLog(witness)
+	eq(type(failed), "function", "the real report registers its local completion")
+	local report = witness.c.rdb.recruits.out[1]
+	eq(report.to[Key(A1)].n, 1)
+	eq(w:As(witness, witness.RR.Flush), 0, "a queued attempt is not duplicated")
+	w:As(witness, failed, false, "expired")
+	eq(report.to[Key(A1)], nil, "an expired or cancelled local send spends no attempt")
+	eq(w:As(witness, witness.RR.Flush), 1)
+	eq(SentTo(w, witness, A1, "w"), 1)
+	eq(report.to[Key(A1)].n, 1)
+	eq(Outbox(witness), 1, "local send success still waits for a remote receipt")
+end)
+
+test("1.6.6 recruiting outbox: failure restores the earlier attempt and never erases a newer attempt or refusal", function()
+	local w, _, witness = RefusedReportWorld()
+	local callbacks = {}
+	witness.c.Comm.Whisper = function(_, text, _, _, _, done)
+		if not text:match("^NE~1~w~") then return false end
+		callbacks[#callbacks + 1] = done
+		return true
+	end
+	Recruit(w, World.GUILD, "Ivo Plain", "New Guy", 1)
+	w:ReadLog(witness)
+	eq(#callbacks, 1)
+	local report = witness.c.rdb.recruits.out[1]
+	local first = report.to[Key(A1)]
+	-- A real "later" receipt marks this signed keeper as serving but leaves the report pending.
+	w:As(witness, witness.RR.Receive, "WHISPER", A1, "NE~1~l~" .. report.h)
+	w.clock = w.clock + witness.RR.RESEND_GAP + 1
+	w:Presence()
+	eq(w:As(witness, witness.RR.Flush), 1)
+	eq(#callbacks, 2)
+	eq(report.to[Key(A1)].n, 2)
+	w:As(witness, callbacks[2], false, "queue")
+	eq(report.to[Key(A1)], first, "only the failed new attempt is rolled back")
+	eq(w:As(witness, witness.RR.Flush), 1)
+	local latest = report.to[Key(A1)]
+	eq(latest.n, 2)
+	w:As(witness, callbacks[1], false, "cancelled")
+	eq(report.to[Key(A1)], latest, "an older completion cannot overwrite the current attempt")
+	w:As(witness, witness.RR.Receive, "WHISPER", A1, "NE~1~x~" .. report.h)
+	local refusal = report.to[Key(A1)]
+	w:As(witness, callbacks[3], false, "cancelled")
+	eq(report.to[Key(A1)], refusal, "the keeper's refusal wins over a delayed local failure")
+	eq(refusal.n, witness.RR.RESEND_TRIES)
+	w.clock = w.clock + witness.RR.RESEND_GAP + 1
+	w:Presence()
+	eq(w:As(witness, witness.RR.Flush), 0)
+	eq(Outbox(witness), 1, "a refusal retains the report for another keeper")
+end)
+
 -- Review of the 1.5.9 release (B5): a stay word (NE y) was taken from any witness a keeper could vouch for,
 -- the first "still in" won for good, and the keeper of that guild could not undo it: a plain guildmate of a
 -- keeper, or a census-named officer, could add 5 points to any recruit of his guild who had left. A keeper of

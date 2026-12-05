@@ -384,10 +384,17 @@ function RR.Flush()
 				local limit = k.serving and RR.RESEND_TRIES or 1
 				if tries < limit and (not s or now - (tonumber(s.w) or 0) >= RR.RESEND_GAP) then
 					if not Room() then return sent end
-					o.to[k.key] = { n = tries + 1, w = now, l = login }
-					if ns.Comm.Whisper(k.name, o.text, nil, false, false, nil, { owner = RR }) then
-						sent, stats.sent = sent + 1, stats.sent + 1
+					local attempt = { n = tries + 1, w = now, l = login }
+					o.to[k.key] = attempt
+					-- Admission, cancellation or a failed local send spends no attempt. A late
+					-- completion must not undo a newer try or a keeper's refusal; enqueue/send
+					-- success still leaves the report pending until the keeper's actual receipt.
+					local function Done(ok)
+						if not ok and o.to[k.key] == attempt then o.to[k.key] = s end
 					end
+					if ns.Comm.Whisper(k.name, o.text, nil, false, false, Done, { owner = RR }) then
+						sent, stats.sent = sent + 1, stats.sent + 1
+					else Done(false) end
 				end
 			end
 		end
