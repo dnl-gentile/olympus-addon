@@ -2971,27 +2971,35 @@ local function NativeIdentityChanged()
 	RetryRealmIdentity()
 end
 ns.RegisterEvent("PLAYER_ENTERING_WORLD", NativeIdentityChanged)
-ns.RegisterEvent("GUILD_ROSTER_UPDATE", function()
-	-- A Forever roster row has the native name in field 1 and the GUID in 17.
-	-- An exact GUID plus the native character name can upgrade a coarse scope.
-	if awaitingRealmIdentity and ownScopeFamily and GetNumGuildMembers and GetGuildRosterInfo then
-		local id, guid = NativeServerId()
-		if guid and guid == ownScopeGUID then
-			local first, second = UnitFullName("player")
-			first, second = NativeString(first), NativeString(second)
-			for i = 1, GetNumGuildMembers() or 0 do
-				local name, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, rowGUID = GetGuildRosterInfo(i)
-				if NativeString(rowGUID) == guid then
-					name = NativeString(name)
-					local short, realm
-					if name then short, realm = name:match("^(.+)%-([^%-]+)$") end
-					if first and ForeverRealmName(realm) and (short == first or (second and
-						(short == first .. " " .. second or short == first .. "-" .. second))) then RememberNativeRealm(id, realm) end
-					break
-				end
+-- The native guild roster returns a name in field 1 and a GUID in field 17.
+-- A qualified row for this exact character can identify even an unlisted shard.
+local function ObserveOwnRosterRealm()
+	if not awaitingRealmIdentity or not ForeverClient() or not GetNumGuildMembers or not GetGuildRosterInfo then return end
+	local id, guid = NativeServerId()
+	if not id or (ownScopeGUID and guid ~= ownScopeGUID) or ConflictingId(GetNativeRealmID, id)
+		or ConflictingId(GetRealmID, id) then return end
+	local first, second = UnitFullName("player")
+	if SecretNative(first) or SecretNative(second) or type(first) ~= "string" or first == "" then return end
+	local surname = type(second) == "string" and second ~= "" and not ForeverRealmName(second) and second
+	local count = GetNumGuildMembers()
+	if SecretNative(count) or type(count) ~= "number" then return end
+	for i = 1, count do
+		local name, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, rowGUID = GetGuildRosterInfo(i)
+		if NativeString(rowGUID) == guid then
+			name = NativeString(name)
+			local short, realm
+			if name then short, realm = name:match("^(.+)%-([^%-]+)$") end
+			if ForeverRealmName(realm) and ((not surname and short == first) or
+				(surname and (short == first .. " " .. surname or short == first .. "-" .. surname))) then
+				RememberNativeRealm(id, NativePlayerRealm(guid))
+				RememberNativeRealm(id, realm)
 			end
 		end
 	end
+end
+
+ns.RegisterEvent("GUILD_ROSTER_UPDATE", function()
+	ObserveOwnRosterRealm()
 	NativeIdentityChanged()
 end)
 ns.RegisterEvent("UNIT_NAME_UPDATE", function(unit) if unit == "player" then NativeIdentityChanged() end end)

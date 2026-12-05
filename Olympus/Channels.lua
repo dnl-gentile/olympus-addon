@@ -104,10 +104,13 @@ end
 local function RealmKind(realm)
 	return type(realm) == "string" and FamilyKind(ns.ForeverFamily(realm)) or nil
 end
--- This character's ruleset ("rppvp"), from its own sub-realm; nil off Forever.
+-- This character's ruleset, including a native family that has no raw realm name yet.
 local myKindOf, myKind = false, nil -- (worked out once per realm: the Chat tab asks at every redraw)
 function Channels.MyKind()
-	if myKindOf ~= ns.realm then myKindOf, myKind = ns.realm, RealmKind(ns.realm) end
+	local scope = ns.realm == "?" and ns.OwnForeverFamily() or ns.realm
+	if myKindOf ~= scope then
+		myKindOf, myKind = scope, ns.realm == "?" and FamilyKind(scope) or RealmKind(scope)
+	end
 	return myKind
 end
 

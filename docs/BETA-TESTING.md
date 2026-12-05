@@ -4,6 +4,23 @@ An automated pass and an in-game pass are different evidence. Record both. A gre
 repository check means the Lua, fixtures and package invariants passed offline; it does not mean
 that a World of Warcraft client, gamepad flow or exchange between real players was observed.
 
+## Forever realm identity on native servers 6923 and 6929
+
+Log in on either affected server and open `/oly bug`. With blank realm APIs and both native
+realm IDs at zero, the GUID server should identify the census as `ForeverPvE`; the raw realm
+can still read `?`. Confirm the `chat rulesets:` diagnostic identifies PvE in mouse and
+gamepad modes. When chat access is available, check its picker targets PvE. Check that switching characters to another ruleset opens its own census.
+If the game later reports your exact character's qualified realm, the raw realm should update
+without another login. A different guildmate's qualified name cannot identify yours.
+
+The two IDs occur in native guild rosters from four independently identified PvE clients:
+[#76](https://github.com/dnl-gentile/olympus-addon/issues/76),
+[#79](https://github.com/dnl-gentile/olympus-addon/issues/79),
+[#110](https://github.com/dnl-gentile/olympus-addon/issues/110) and
+[#120](https://github.com/dnl-gentile/olympus-addon/issues/120). Blizzard confirms that guild
+membership is confined to one ruleset and faction in its
+[Forever guide](https://news.blizzard.com/en-us/article/24315821/wow-foreverwhats-new-and-what-feels-familiar).
+
 ## Olympus 1.6.2 live check
 
 Close and reopen Forever on a character whose role tabs disappeared on build 71037. Use `/oly bug` and check that realm is a named Forever realm and census is its existing ruleset group, with the prior signed lists held. Open the Church or High Council tab belonging to that character and confirm the prior assignments. Keep a character on another ruleset separate. A prior signed claim for this exact character can recover IDs outside the shipped native map. Unknown IDs with neither a native observation nor a valid prior own claim remain unknown.

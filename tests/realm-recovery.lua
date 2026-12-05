@@ -534,3 +534,87 @@ test("realm recovery own census: native RP publication uses first-hand observati
 		eq(D.SayGroupDetails(), false, "the author's capsule stays private to its publisher")
 	end
 end)
+
+test("realm recovery PvE native shards: 6923 and 6929 select the census without inventing a player realm", function()
+	for _, id in ipairs({ 6923, 6929 }) do
+		local unknown, pve, pvp = {}, {}, {}
+		local c = Client({ realms = { ["?"] = unknown, ForeverPvE = pve, ForeverPvP = pvp } })
+		c.guid = "Player-" .. id .. "-00000001"
+		c:Emit("ADDON_LOADED", "Olympus"); c:Emit("PLAYER_LOGIN")
+		eq(c.ns.group, "ForeverPvE"); eq(c.ns.rdb, pve)
+		eq(c.ns.realm, "?"); eq(c.ns.me, "Lida Fenn"); eq(c.ns.db.nativeRealmNames, nil)
+		eq(c.ns.RealmScopeReady(), true); eq(c.ns.RealmIdentityReady(), false)
+		c:Chat("Other Player-CAMWOWUS1Realm3PvE", "Player-" .. id .. "-00000002")
+		eq(c.ns.realm, "?"); eq(c.ns.db.nativeRealmNames, nil)
+		c:Emit("PLAYER_ENTERING_WORLD"); c:Emit("PLAYER_LOGIN")
+		eq(c:Count("INIT"), 1); eq(c:Count("LOGIN"), 1)
+		c.env.GetNativeRealmID = function() return 6796 end
+		c:Emit("UNIT_NAME_UPDATE", "player")
+		eq(c.ns.group, "?"); eq(c.ns.rdb, unknown); eq(c.ns.OwnForeverFamily(), nil)
+		eq(c.ns.IsOwnAuthor(), false); eq(c.ns.db.realms.ForeverPvP, pvp)
+	end
+end)
+
+test("realm recovery PvE chat picker: native 6923/6929 select only PvE across input modes", function()
+	local client = assert(loadfile(ROOT .. "tests/gamepad.lua"))("--debug")
+	for _, row in ipairs({ { 6923, false }, { 6929, true } }) do
+		local c, ns = client.Session(row[2], { surname = "Forrest", realmFrom = function() return "" end,
+			setup = function(state)
+				state.units.player.guid = "Player-" .. row[1] .. "-00000001"
+				state.env.GetRealmID = function() return 0 end
+				state.env.GetNativeRealmID = function() return 0 end
+				state.env.GetPlayerInfoByGUID = function() return nil end
+			end })
+		eq(ns.OwnForeverFamily(), "ForeverPvE"); eq(ns.realm, "?")
+		eq(ns.Channels.MyKind(), "pve")
+		eq(ns.Channels.SetGroupView("pve"), true); eq(ns.Channels.SendTo(), "pve")
+		eq(ns.Channels.SetGroupView("pvp"), true); eq(ns.Channels.SendTo(), nil)
+		c.Switch(not row[2]); c.Advance(1)
+		eq(ns.Channels.MyKind(), "pve")
+		c.env.GetNativeRealmID = function() return 6796 end
+		c.Fire("UNIT_NAME_UPDATE", "player")
+		eq(ns.OwnForeverFamily(), nil); eq(ns.Channels.MyKind(), nil, "invalidate the picker with the family")
+	end
+end)
+
+test("realm recovery native roster can identify an unlisted shard only from this character's exact qualified row", function()
+	local c = Client()
+	c:Emit("ADDON_LOADED", "Olympus"); c:Emit("PLAYER_LOGIN")
+	local rows = {}
+	c.env.GetNumGuildMembers = function() return #rows end
+	c.env.GetGuildRosterInfo = function(i)
+		local row = rows[i]
+		return row[1], nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil, row[2]
+	end
+	rows = { { "Lida Fenn-" .. REALM, "Player-8999-00000002" }, { "Lida Fenn", c.guid } }
+	c:Emit("GUILD_ROSTER_UPDATE"); eq(c.ns.realm, "?")
+	rows[2][1] = "Lida-" .. REALM
+	c:Emit("GUILD_ROSTER_UPDATE"); eq(c.ns.realm, "?", "first name alone cannot replace a native surname")
+	rows[2][1] = "Lida-Fenn-" .. REALM
+	c.env.GetNativeRealmID = function() return 6794 end
+	c:Emit("GUILD_ROSTER_UPDATE"); eq(c.ns.realm, "?"); eq(c.ns.db.nativeRealmNames, nil)
+	c.env.GetNativeRealmID = function() return 0 end
+	c.env.issecretvalue = function(value) return value == rows[2][1] end
+	c:Emit("GUILD_ROSTER_UPDATE"); eq(c.ns.realm, "?")
+	c.env.issecretvalue = nil
+	c:Emit("GUILD_ROSTER_UPDATE"); eq(c.ns.realm, REALM); eq(c.ns.group, "ForeverPvP")
+	eq(c.ns.db.nativeRealmNames[8999], REALM); eq(c.ns.RealmIdentityReady(), true)
+	eq(c:Count("REALM_IDENTITY_CHANGED"), 1); eq(c:Count("INIT"), 1); eq(c:Count("LOGIN"), 1)
+end)
+
+test("realm recovery native roster disputes conflicting qualified observations on an unlisted shard", function()
+	for _, conflict in ipairs({ "duplicate", "GUID lookup" }) do
+		local c = Client()
+		c:Emit("ADDON_LOADED", "Olympus"); c:Emit("PLAYER_LOGIN")
+		local other = "CAMWOWEU1Realm8RP"
+		c.env.GetNumGuildMembers = function() return conflict == "duplicate" and 2 or 1 end
+		c.env.GetGuildRosterInfo = function(i)
+			local realm = i == 1 and REALM or other
+			return "Lida Fenn-" .. realm, nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil, c.guid
+		end
+		if conflict == "GUID lookup" then c.profileRealm = other end
+		c:Emit("GUILD_ROSTER_UPDATE")
+		eq(c.ns.group, "?", conflict); eq(c.ns.realm, "?"); eq(c.ns.db.nativeRealmNames[8999], false)
+		eq(c:Count("REALM_IDENTITY_CHANGED"), 0)
+	end
+end)

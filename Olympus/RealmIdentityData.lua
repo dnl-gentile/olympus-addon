@@ -15,9 +15,14 @@ ns.FOREVER_REALMS_BY_ID = {
 	[6933] = "CAMWOWUS2Realm7PvE",
 }
 
--- Build 71139: the native ruleset chooser and the logged-in player's GUID
--- established these families. Neither observation identified a concrete realm.
+-- IDs with evidence for a ruleset only. In #76, #79, #110 and #120, a client
+-- with matching PvE realm name, native realm ID and own GUID found 6923 and
+-- 6929 in its native guild roster. Forever guilds share one ruleset (Blizzard
+-- article 24315821). In build 71139 the native ruleset chooser and own player
+-- GUID directly established RP and RP-PvP. None identifies a concrete realm.
 ns.FOREVER_OWN_FAMILY_BY_ID = {
+	[6923] = "ForeverPvE",
 	[6928] = "ForeverRP",
+	[6929] = "ForeverPvE",
 	[6936] = "ForeverRPPvP",
 }
