@@ -1393,4 +1393,98 @@ test("cold provisional: a native raid excludes unqualified scope, opposing facti
 	end)
 end)
 
+test("cold provisional privacy: a quiet candidate, including an official relay, gives no answer to a native probe", function()
+	for _, official in ipairs({ false, true }) do
+		World(function(W)
+			local e = Cold(W, "Elector", "Olympus Oak", true)
+			local p = Cold(W, "Amber", "Olympus Birch")
+			if official then p.c.rdb.council.names.amber = p.c.me end
+			p.c.QuietPresence = function() return true end
+			Saw(W, e, p.c.me, p.guild)
+			W.As(e, e.c.RelayFallback.Want)
+			W.Flush()
+			eq(#W.Sent(e, "RE~1~P", p.name), 1)
+			eq(#W.Sent(p, "RE~1~", e.name), 0, "an unanswered native probe reveals nothing")
+			eq(p.c.RelayFallback.Serving(), false)
+			eq(W.As(e, e.c.RelayFallback.IsElected, p.c.me), false)
+		end)
+	end
+end)
+
+test("cold provisional privacy: quiet mode begun after queuing a yes or no suppresses the reply at send time", function()
+	for _, official in ipairs({ false, true }) do
+		World(function(W)
+			local e = Cold(W, "Elector", "Olympus Oak", true)
+			local p = Cold(W, "Amber", "Olympus Birch")
+			if official then p.c.rdb.council.names.amber = p.c.me end
+			local quiet, deliver = false, p.deliver
+			p.c.QuietPresence = function() return quiet end
+			p.deliver = function(dist, sender, msg)
+				deliver(dist, sender, msg)
+				if msg == "RE~1~P" then quiet = true end
+			end
+			Saw(W, e, p.c.me, p.guild)
+			W.As(e, e.c.RelayFallback.Want)
+			W.Flush()
+			local stats = W.As(p, p.c.RelayFallback.Stats)
+			eq(official and stats.refusedAsks or stats.said, 1, "processed while visible")
+			eq(#W.Sent(p, "RE~1~", e.name), 0, "the already-queued answer stayed local")
+			eq(W.As(e, e.c.RelayFallback.IsElected, p.c.me), false)
+		end)
+	end
+end)
+
+test("cold provisional budget: a local send failure refunds the current window's last native probe", function()
+	World(function(W)
+		local e = Cold(W, "Elector", "Olympus Oak", true)
+		local p = Cold(W, "Amber", "Olympus Birch")
+		local F, calls, send = e.c.RelayFallback, 0, e.chat.SendAddonMessage
+		F.NATIVE_ASKS = 1
+		e.chat.SendAddonMessage = function(prefix, msg, ...)
+			if msg == "RE~1~P" then
+				calls = calls + 1
+				if calls == 1 then return false end
+			end
+			return send(prefix, msg, ...)
+		end
+		Saw(W, e, p.c.me, p.guild)
+		W.As(e, F.Want)
+		W.Flush()
+		eq(calls, 1, "the admitted job reached the local API")
+		eq(#W.Sent(e, "RE~1~P"), 0)
+		W.Advance(F.TICK - 1, 1)
+		eq(calls, 1, "normal local retry delay")
+		W.Advance(2, 1)
+		eq(calls, 2, "retries before the next minute")
+		eq(#W.Sent(e, "RE~1~P", p.name), 1)
+		eq(W.As(e, F.IsElected, p.c.me), true)
+	end)
+end)
+
+test("cold provisional budget: a delayed failure from last minute cannot refund a new minute's probe", function()
+	World(function(W)
+		local e = Cold(W, "Elector", "Olympus Oak", true)
+		local old = Cold(W, "Amber", "Olympus Birch")
+		local nextPeer = Cold(W, "Birch", "Olympus Elm")
+		local F, send = e.c.RelayFallback, e.chat.SendAddonMessage
+		F.NATIVE_ASKS = 1
+		Saw(W, e, old.c.me, old.guild)
+		W.As(e, F.Want)
+		W.now = W.now + 61 -- The pump has not run yet. A new window starts with the first job still queued.
+		for _, node in ipairs(W.nodes) do node.c.clock = W.now end
+		Saw(W, e, nextPeer.c.me, nextPeer.guild)
+		W.As(e, F.Want)
+		local failures = 0
+		e.chat.SendAddonMessage = function(prefix, msg, dist, target)
+			if msg == "RE~1~P" and target == old.name and failures == 0 then failures = 1; return false end
+			return send(prefix, msg, dist, target)
+		end
+		W.Flush()
+		eq(failures, 1)
+		eq(#W.Sent(e, "RE~1~P", nextPeer.name), 1)
+		W.Advance(F.TICK + 1, 1)
+		eq(#W.Sent(e, "RE~1~P", old.name), 0, "the new window is still spent")
+	end)
+end)
+
 end

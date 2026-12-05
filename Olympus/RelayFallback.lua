@@ -439,6 +439,9 @@ local function Serves(name)
 	for _, r in pairs(registrants) do if Key(r.name) == key then return true end end
 	return false
 end
+local function MayRevealPresence()
+	return not (ns.QuietPresence and ns.QuietPresence())
+end
 -- (asker: who asks; a guild we serve already is never refused for being one too many.)
 local function Eligible(now, asker)
 	local R = ns.Relay
@@ -447,7 +450,7 @@ local function Eligible(now, asker)
 	if signed then return false, signed end
 	Prune(now)
 	if Count(registrants) >= F.PROVISIONAL_MAX and not Serves(asker) then return false end
-	if ns.QuietPresence and ns.QuietPresence() then return false end
+	if not MayRevealPresence() then return false end
 	local M = ns.Moderation
 	if type(M) == "table" and not M.missing and type(M.SelfOff) == "function" and M.SelfOff() then return false end
 	if not R.VersionOf(ns.VERSION) then return false end -- (a modified build)
@@ -479,7 +482,7 @@ local function Ask(name, now)
 	end
 	ns.Relay.Quiet(a.name)
 	if full then probes = probes + 1 end
-	local submitted = false
+	local window = probeWindow
 	ns.Comm.Whisper(a.name, "RE~1~P", "relay elect " .. key, true, false, function(sent, why)
 		if answers[key] ~= a then return end
 		if not sent and why == 12 then -- Blizzard reports the target offline.
@@ -489,7 +492,7 @@ local function Ask(name, now)
 		end
 		if not sent then
 			answers[key], retryAt = nil, Now() + F.TICK
-			if full and not submitted then probes = math.max(0, probes - 1) end
+			if full and window == probeWindow then probes = math.max(0, probes - 1) end
 			return
 		end
 		a.sent = true
@@ -502,7 +505,6 @@ local function Ask(name, now)
 			end
 		end)
 	end, { guard = function() return answers[key] == a and WantsElection(Now()) end })
-	submitted = true
 end
 -- Asks the candidates in order, K at a time, until K said yes (the left out and the modified skipped).
 Elect = function(now)
@@ -532,9 +534,10 @@ function F.Want(now) Elect(now or Now()) end
 
 local function Reply(to, text)
 	ns.Relay.Quiet(to)
-	ns.Comm.Whisper(Address(to), text, "relay elect answer " .. Key(to), true)
+	ns.Comm.Whisper(Address(to), text, "relay elect answer " .. Key(to), true, false, nil, { guard = MayRevealPresence })
 end
 local function OnAsk(sender, now)
+	if not MayRevealPresence() then return true end -- Even a refusal would announce this character.
 	local ok, signed = Eligible(now, sender)
 	if ok then
 		Serve(now)
