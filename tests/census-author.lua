@@ -46,6 +46,7 @@ local function World(fn)
 			local N, deliver = extra.RelayWorld(me, "Olympus II")
 			local realm = ns.RealmOf(me)
 			N.realm, N.group, N.faction = realm, ns.ForeverFamily(realm), "Alliance"
+			N.FullName = function(name, home) return ns.FullName(name, home or N.realm) end
 			N.db, N.rdb.guilds, N.rdb.seen = { blocked = {} }, {}, {}
 			local council = {}
 			for name in pairs(COUNCIL) do council[name:lower()] = name end
