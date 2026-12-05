@@ -101,9 +101,16 @@ end
 -- His name, on his realm group: one of the characters the author's signed titles list names on
 -- ours (1.3.4, a launch realm group), else the code's (ns.AUTHOR on the beta's). Core.lua:
 -- ns.IsAuthorName, ns.AuthorCharacters.
+local function OwnCouncillor()
+	if ns.realm == "?" then return ns.IsOwnHighCouncillor and ns.IsOwnHighCouncillor() end
+	return ns.IsHighCouncillor(ns.me)
+end
 local function IsAuthorName(name) return ns.IsAuthorName(name) end
 
-function Workshop.IsAuthor() return IsAuthorName(ns.me) end
+function Workshop.IsAuthor()
+	if ns.realm == "?" and ns.IsOwnAuthor then return ns.IsOwnAuthor() end
+	return IsAuthorName(ns.me)
+end
 Workshop.IsAuthorName = IsAuthorName
 
 -- Practice tools delegate their pinned operator identity to the core. This grants
@@ -1848,6 +1855,15 @@ Workshop.PASS_MIN, Workshop.PASS_SPREAD, Workshop.PASS_HOLD, Workshop.SEND_EVERY
 local LIST_STORE = { HS = "council", HT = "councilTitles" }
 local advertised = { HS = 0, HT = 0 } -- the newest list times heard of this session
 local listAsks, lastListAsk, askArmed = 0, -math.huge, false
+local listEpoch = 0
+local function ListCallback(fn)
+	local epoch = listEpoch
+	return function()
+		-- Native identity recovery resets the epoch. Manual realm links keep these
+		-- callbacks: each builds its query or relay from the current checked lists.
+		if epoch == listEpoch then fn() end
+	end
+end
 local listHeardAt = -math.huge -- the last list newer than ours heard on the channel
 local heardAsk        -- someone else's asks heard lately: { names, titles, t }, the lowest times
 -- Answers go back where the ask came from, the channel or our guild (1.0.0), each lane on its
@@ -1867,8 +1883,11 @@ local passing         -- lists taken from our guild, on their way to our channel
 -- groups realms (ns.GroupOf: a realm linked since counts, as the readers count it). In the game
 -- the two are one group.
 local function OurGroup(realm)
+	local own = ns.OwnForeverFamily and ns.OwnForeverFamily()
+	if own and ns.realm == "?" then return realm == own end
 	if realm == nil or realm == "" then return true end
-	local mine = ns.GroupOf(ns.realm or ns.CurrentRealm())
+	if own and realm == own then return true end
+	local mine = own or ns.GroupOf(ns.realm or ns.CurrentRealm())
 	for _, r in ipairs(ns.GroupRealms(realm)) do
 		if ns.InGroup(r) or ns.GroupOf(r) == mine then return true end
 	end
@@ -2059,6 +2078,15 @@ local function HoldAfter(before)
 	if type(V) == "table" and type(V.ListTaken) == "function" then pcall(V.ListTaken, before) end
 end
 
+function Workshop.ReadCouncilNames(list)
+	local names, n = {}, 0
+	for name in list:gmatch("[^,]+") do
+		name = name:gsub("^%s+", ""):gsub("%s+$", "")
+		if name ~= "" and #name <= 48 and n < Workshop.COUNCIL_MAX then names[name:lower()], n = name, n + 1 end
+	end
+	return names, n
+end
+
 -- sender: nil for the author's own file (never limited); the author's name (a relay from his
 -- client) outside both budgets; guild: charged to our guild's budget.
 function Workshop.TakeCouncil(blob, sender, guild)
@@ -2084,15 +2112,12 @@ function Workshop.TakeCouncil(blob, sender, guild)
 		end
 		return false
 	end
-	local names, n = {}, 0
-	for name in list:gmatch("[^,]+") do
-		name = name:gsub("^%s+", ""):gsub("%s+$", "")
-		if name ~= "" and #name <= 48 and n < Workshop.COUNCIL_MAX then names[name:lower()], n = name, n + 1 end
-	end
+	local names, n = Workshop.ReadCouncilNames(list)
 	local hold = HoldBefore()
 	ns.rdb.council = { at = at, names = names, realm = realm ~= "" and realm or nil, blob = blob }
 	HoldAfter(hold)
 	ns.Log("High Council: a signed list of %d names (%s)", n, tostring(at))
+	ns.Fire("SIGNED_COUNCIL_CHANGED")
 	ns.Fire("DATA_CHANGED")
 	return true
 end
@@ -2204,6 +2229,7 @@ function Workshop.TakeTitles(blob, sender, guild)
 	-- The list of Hands of each Steward it no longer names ends with him for good, heard or kept,
 	-- his own client's too (King.StewardsChanged).
 	if type(ns.King) == "table" and type(ns.King.StewardsChanged) == "function" then ns.King.StewardsChanged() end
+	ns.Fire("SIGNED_COUNCIL_CHANGED")
 	ns.Fire("DATA_CHANGED")
 	return true
 end
@@ -2378,7 +2404,7 @@ function Workshop.AskLists()
 	-- lists where nobody on our realm does.
 	if GuildSpansRealms() then ns.Comm.Send("GUILD", ask, "councillistsguild") end
 	if listAsks < Workshop.LIST_ASKS then
-		Workshop.after(Workshop.LIST_ASK_AGAIN, "council lists", function() Workshop.AskLists() end)
+		Workshop.after(Workshop.LIST_ASK_AGAIN, "council lists", ListCallback(function() Workshop.AskLists() end))
 	end
 	return true
 end
@@ -2515,6 +2541,7 @@ ns.Comm.Handle("HQ", function(...) Workshop.HandleListAsk(...) end)
 
 -- Tests start from a clean state.
 function Workshop.ResetListAsk()
+	listEpoch = listEpoch + 1
 	advertised.HS, advertised.HT = 0, 0
 	listAsks, lastListAsk, askArmed, heardAsk, listHeardAt = 0, -math.huge, false, nil, -math.huge
 	-- (In place: an answer or a pass-on still waiting finds nothing left to send.)
@@ -2572,7 +2599,7 @@ local available, lastHelpSent, lastAvailSent, helpFrom = {}, -math.huge, -math.h
 local asking -- our request waiting for a councillor's "got it": { t, acked }
 Workshop.ACK_WAIT = 10
 function Workshop.SetCouncilHelp(on)
-	if not ns.IsHighCouncillor(ns.me) then return ns.Print(L.COUNCIL_HELP_ONLY) end
+	if not OwnCouncillor() then return ns.Print(L.COUNCIL_HELP_ONLY) end
 	ns.db.councilHelp = on and true or false
 	ns.Print(on and L.COUNCIL_HELP_ON or L.COUNCIL_HELP_OFF)
 	lastAvailSent = -math.huge
@@ -2582,7 +2609,7 @@ function Workshop.SetCouncilHelp(on)
 	Workshop.SayAvailable()
 end
 function Workshop.SayAvailable()
-	if not ns.db.councilHelp or not ns.IsHighCouncillor(ns.me) then return end
+	if not ns.db.councilHelp or not OwnCouncillor() then return end
 	-- Quiet presence (Core.lua): "available" says we are online; it waits until it is off.
 	if ns.QuietPresence and ns.QuietPresence() then return end
 	local now = ns.Now()
@@ -2631,7 +2658,7 @@ function Workshop.HandleCouncilAck(dist, sender)
 	ns.Print(L.COUNCIL_ASK_SENT)
 end
 function Workshop.HandleAsk(dist, sender, text)
-	if dist ~= "WHISPER" or not ns.db.councilHelp or not ns.IsHighCouncillor(ns.me) then return end
+	if dist ~= "WHISPER" or not ns.db.councilHelp or not OwnCouncillor() then return end
 	local now, who = ns.Now(), ns.FullName(sender)
 	if now - (helpFrom[who] or -math.huge) < 60 then return end
 	helpFrom[who] = now
@@ -2703,7 +2730,7 @@ Workshop.MyIcon = MyIcon
 -- Our icon on the channel: at once when forced (a change), else every ICON_EVERY. Only a
 -- councillor's client says it, and only once they picked one (or none, on purpose).
 function Workshop.SayIcon(force)
-	if not ns.IsHighCouncillor(ns.me) then return false end
+	if not OwnCouncillor() then return false end
 	local mine = ns.db and ns.db.councilIcons
 	if not force and (type(mine) ~= "table" or mine[ns.me] == nil) then return false end
 	local now = ns.Now()
@@ -2716,7 +2743,7 @@ end
 -- A councillor's choice (the picker's OK): kept on this character and said at once; nil takes
 -- the icon away (the mark stays).
 function Workshop.SetCouncilIcon(v)
-	if not ns.IsHighCouncillor(ns.me) then
+	if not OwnCouncillor() then
 		ns.Print(L.COUNCIL_ICON_ONLY)
 		return false
 	end
@@ -3004,7 +3031,7 @@ end
 -- ProfileEdit.lua is missing (a client updated without a restart). (The picker it hosted inside
 -- the profile's Edit, Workshop.IconPickerHost, went with that panel: the page draws its own.)
 function Workshop.ShowIconPicker()
-	if not ns.IsHighCouncillor(ns.me) then
+	if not OwnCouncillor() then
 		ns.Print(L.COUNCIL_ICON_ONLY)
 		return false
 	end
@@ -3071,8 +3098,7 @@ end
 -- Over GUILD (1.0.0) the same: the author's client sends his lists to his guildmates on every
 -- realm at once too, any other client a whole RELAY_EVERY after login at the earliest (RelayGuild).
 -- (1.5.5) Every client first takes the lists the release carries (Workshop.TakeShipped).
-function Workshop.CouncilLogin()
-	lastCouncilSent, lastGuildSent = ns.Now(), ns.Now()
+local function TakeLocalCouncil()
 	Workshop.TakeShipped()
 	local names, titles = ns.COUNCIL_SIGNED, ns.COUNCIL_TITLES
 	-- (1.4.5) The file may carry the lists of several realm groups (ns.COUNCIL_BY_GROUP, by the
@@ -3084,16 +3110,26 @@ function Workshop.CouncilLogin()
 	end
 	if names then Workshop.TakeCouncil(names) end
 	if titles then Workshop.TakeTitles(titles) end
+	return names, titles
+end
+
+local function StartCouncilScope()
+	lastCouncilSent, lastGuildSent = ns.Now(), ns.Now()
+	local names, titles = TakeLocalCouncil()
 	if names or titles then
-		ns.After(15, "council", function()
+		ns.After(15, "council", ListCallback(function()
 			Workshop.RelayCouncil(true)
 			Workshop.RelayGuild(true)
-		end)
+		end))
 	end
-	ns.After(Workshop.LIST_ASK_AFTER + Workshop.random() * Workshop.LIST_ASK_SPREAD, "council lists", function()
+	ns.After(Workshop.LIST_ASK_AFTER + Workshop.random() * Workshop.LIST_ASK_SPREAD, "council lists", ListCallback(function()
 		askArmed = true
 		Workshop.AskLists()
-	end)
+	end))
+end
+
+function Workshop.CouncilLogin()
+	StartCouncilScope()
 	ns.Every(60, "council", function()
 		Workshop.RelayCouncil()
 		Workshop.RelayGuild()
@@ -3103,6 +3139,14 @@ function Workshop.CouncilLogin()
 	end)
 end
 ns.On("LOGIN", function() Workshop.CouncilLogin() end)
+
+-- Recheck the same local signatures once native scope is known. Clearing only
+-- list-lane suppression preserves newer saved decisions and the signature policy.
+function Workshop.CouncilRealmChanged()
+	Workshop.ResetListAsk()
+	StartCouncilScope()
+end
+ns.On("REALM_IDENTITY_CHANGED", Workshop.CouncilRealmChanged)
 
 ns.Comm.Handle("V1", function(...) Workshop.HandleRoll(...) end)
 ns.Comm.Handle("V2", function(...) Workshop.HandleAnswer(...) end)

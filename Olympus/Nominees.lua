@@ -363,7 +363,7 @@ function Nominees.MainEditor()
 	local V = ns.ViewAs
 	if not K or (K.Preview and K.Preview()) or (V and V.Previewing and V.Previewing())
 		or (V and V.Available and V.Available() and V.Role and V.Role() ~= "my") then return false end
-	return (type(K.IsKing) == "function" and K.IsKing() == true) or ns.IsHighCouncillor(ns.me) == true
+	return (type(K.IsKing) == "function" and K.IsKing() == true) or ns.IsOwnHighCouncillor() == true
 end
 function Nominees.MainPreview()
 	local K = ns.King

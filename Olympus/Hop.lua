@@ -1264,7 +1264,7 @@ end
 function Hop.SignedKingPresence(strict)
 	local pin = ns.KingCharacter()
 	if not pin then return nil end
-	if ns.IsKingCharacter(ns.me) then return true, 0, false end
+	if ns.IsOwnKingCharacter() then return true, 0, false end
 	local now = ns.Now()
 	if kingHeardAt and now - kingHeardAt <= Hop.KING_HEARD_FRESH then return true, 0, false end
 	if not strict then
@@ -1316,7 +1316,7 @@ function Hop.King(strict)
 	-- his layer from his own messages alone, as below. The loop after it looks for a guild named
 	-- exactly Olympus, which Forever's census does not have.
 	if pin ~= nil and ns.splitNames == true and ns.LaunchListHeld and ns.LaunchListHeld() and Hop.SignedKingPresence(strict) == true then
-		local at = kingFrom or (ns.IsKingCharacter(ns.me) and ns.me or nil)
+		local at = kingFrom or (ns.IsOwnKingCharacter() and ns.me or nil)
 		-- (The review of the 1.5.4 candidate.) His words reach us stamped with the sub-realm of whichever
 		-- relay's client handed them on (a whisper arrives with the bare name, Relay.HandleIn stamps its
 		-- own), his layer word maybe under another (his guild's copy over GUILD, under the reader's): a

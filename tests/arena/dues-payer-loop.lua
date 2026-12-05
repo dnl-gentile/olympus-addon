@@ -2,11 +2,14 @@
 local H = ...
 local test, eq, W = H.test, H.eq, H.World
 local M = assert(loadfile(H.ROOT .. "tests/arena/lib/money-world.lua"))(H)
-local function Setup()
+local function Setup(reminders)
 	local w = W.New({ compliance = "shipped" })
 	local p, t, mail = M.Client(w, W.NAMES.fighterA, { money = 1000000 }), M.Role(w, "treasurer", { money = 1000000 }), M.Role(w, "treasurerMail", { money = 1000000 })
 	for _, c in ipairs({ p, t, mail }) do
 		c.ns.splitNames = true; c.ns.Comm.Hash36 = H.ns.Comm.Hash36
+		-- Retain the old reminder's safety/Privacy coverage under an explicit opt-in;
+		-- ordinary scenes and the production-policy regressions keep the shipped default.
+		if reminders then c.ns.Dues.REMINDERS_ENABLED = true end
 		-- World has its own Locales table; fill that same table (Dues captured it at load),
 		-- as the actual TOC does before the runtime modules, without replacing its identity.
 		assert(loadfile(H.ADDON_DIR .. "Locales/WeeklyBriefText.lua"))("Olympus", c.ns)
@@ -24,6 +27,102 @@ local function Receipts(w)
 	for _, s in ipairs(w.sent) do if s.msg:sub(1, 3) == "FR~" then out[#out + 1] = s end end
 	return out
 end
+
+-- Prime on an actual Forever realm, with the Treasurer supplied by the signed-pins
+-- boundary. The beta's code pins cannot establish a Treasurer on this client.
+local function Forever()
+	local w = W.New({ compliance = "shipped" })
+	local where = { realm = "CAMWOWUS1Realm2PvE", guild = "OLYMPUS PRIME", money = 1000000 }
+	local p, t, mail = M.Client(w, W.NAMES.fighterA, where), M.Role(w, "treasurer", where), M.Role(w, "treasurerMail", where)
+	for _, c in ipairs({ p, t, mail }) do
+		c.ns.splitNames = true; c.ns.Comm.Hash36 = H.ns.Comm.Hash36
+		c.ns.SignedPins = function() return { treasurer = { Alliance = { t.name, mail.name } } } end
+		for _, file in ipairs({ "WeeklyBriefText", "DuesGraceText" }) do
+			assert(loadfile(H.ADDON_DIR .. "Locales/" .. file .. ".lua"))("Olympus", c.ns)
+		end
+		assert(w:As(c, c.ns.OnForever), "actual Forever identity")
+		eq(c.ns.Dues.REMINDERS_ENABLED, false, "the shipped policy remains paused")
+	end
+	return w, p, t, mail
+end
+
+test("tithe cancellation: Prime has no compulsory payment controls or dues-based removal", function()
+	local w, p, t = Forever()
+	w:As(p, function()
+		local D, lines = p.ns.Dues, {}
+		assert(D.Pays(), "Prime's native receipt path remains available")
+		D.SummaryLines(lines)
+		for _, line in ipairs(lines) do
+			assert(not (line.text or ""):find(p.ns.L.DUES_SEND:format(p.ns.Treasury.Coins(D.Amount())), 1, true), "no current dues solicitation")
+		end
+		p.globals.MailFrame:Show(); p.globals.SendMailFrame:Show()
+		eq(D.SendDues(), false, "an old button cannot fill a compulsory amount")
+		eq(#p.win.calls, 0, "neither mail nor trade is filled")
+		p.globals.CanGuildRemove = function() return true end
+		eq(D.CanRemove(), false, "native guild powers do not authorize dues-based removal after cancellation")
+	end)
+	w:As(t, function()
+		assert(t.ns.Dues.Sees(), "the actual Treasurer retains private book access")
+		local lines = t.ns.Dues.Build()
+		for _, row in ipairs(lines) do
+			assert(not row.key or not row.key:find("dues member", 1, true), "no current unpaid member rows")
+		end
+		for _, file in ipairs({ "Roster", "DuesGrace" }) do assert(loadfile(H.ADDON_DIR .. file .. ".lua"))("Olympus", t.ns) end
+		assert(t.ns.DuesGrace.Keeper(), "actual Prime Treasurer history view")
+		local history = { version = 1, weeks = {}, sent = {} }
+		t.ns.rdb.duesGrace = history
+		local grace = {}; t.ns.DuesGrace.SummaryLines(grace)
+		eq(#grace, 1); eq(grace[1].text, t.ns.L.DUES_CANCELLED, "no current arrears or grace quota UI")
+		eq(t.ns.rdb.duesGrace, history, "rendering the cancellation does not erase recorded history")
+	end)
+	M.NoErrors(w)
+end)
+
+test("tithe cancellation: amount announcements cannot create or renew a Forever obligation", function()
+	local w, p = Forever()
+	w:As(p, function()
+		local D, pins = p.ns.Dues, p.ns.SignedPins()
+		pins.king = { Alliance = { p.name } }
+		p.ns.SignedPins = function() return pins end
+		assert(p.ns.King.IsKing(), "even the actual signed King follows the cancellation")
+		local kept = { copper = 10000, before = 10000, at = w.clock - 100, from = p.name }
+		p.ns.rdb.duesAmount = kept
+		local sent = #w.sent
+		eq(D.SetAmount("2"), false)
+		eq(D.SendAmount(true), false)
+		eq(p.ns.rdb.duesAmount, kept, "the historical word is retained intact")
+		eq(D.TakeAmount(20000, w.clock, p.name, 10000), true, "authenticated legacy metadata remains readable for native receipts")
+		eq(p.ns.rdb.duesAmount.before, kept.copper, "the old week's accounting amount is retained")
+		eq(D.Compulsory(), false); eq(D.SendDues(), false, "legacy metadata cannot restore a charge")
+		eq(#w.sent, sent, "no compulsory amount word leaves the client")
+	end)
+	M.NoErrors(w)
+end)
+
+test("tithe cancellation: voluntary native gold retains its balance and private receipt", function()
+	local w, p, _, mail = Forever()
+	local balance = w:As(mail, function() mail.ns.Treasury.OpenBook(); return mail.ns.Treasury.Balance() end)
+	local note = w:As(p, p.ns.Dues.Note, nil, p.guild)
+	local i = w:Mail(p, mail, 100, note)
+	w:Take(mail, i); w:Run(8)
+	local status, copper = Status(w, p)
+	eq(status, "partial"); eq(copper, 100, "a small voluntary gift is still positive native evidence")
+	local book = w:As(mail, mail.ns.Treasury.BookOf, mail.name)
+	assert(book and #book.lines > 0, "the native payment stays in the ledger")
+	eq(book.lines[#book.lines].money, 100)
+	eq(w:As(mail, mail.ns.Treasury.Balance, book), balance + 100, "the received balance is preserved")
+	eq(#w:As(p, p.ns.Dues.PayerReceiptFacts), 1, "the payer's native receipt is retained")
+	eq(#Receipts(w), 1)
+	w:As(p, function()
+		local receipt = p.ns.L.DUES_PAYER_COUNTED:format(p.ns.Treasury.Coins(100))
+		eq(p.ns.Dues.PaymentText(), receipt, "show the receipt without implying a compulsory remainder")
+		local lines, found = {}, false
+		p.ns.Dues.SummaryLines(lines)
+		for _, line in ipairs(lines) do if line.text and line.text:find(receipt, 1, true) then found = true end end
+		assert(found, "the voluntary receipt remains visible")
+	end)
+	M.NoErrors(w)
+end)
 
 test("Dues payer loop: real manual mail success is sent, actual gold intake alone produces a private counted receipt", function()
 	local w, p, _, mail = Setup()
@@ -154,8 +253,35 @@ test("Dues payer loop: receipt bursts stay private, paced and coalesced, replay 
 	eq(#p.printed, count, "replays grant no new receipt or notice")
 end)
 
+test("tithe notifications paused: mailbox and trade stay silent across reset and reload with old reminder preferences", function()
+	local w, p = Setup()
+	for _, stage in ipairs({ "old preference", "next reset", "reload" }) do
+		if stage == "next reset" then w.clock = w.clock + p.ns.Dues.WEEK end
+		if stage == "reload" then w:Logout(p); w:Login(p); p.ns.splitNames = true end
+		p.rdb.duesPayer = p.rdb.duesPayer or {}
+		p.rdb.duesPayer[p.name] = p.rdb.duesPayer[p.name] or { version = 1, weeks = {} }
+		local saved = p.rdb.duesPayer[p.name]
+		saved.reminderOff = false
+		eq(w:As(p, p.ns.Dues.Pays), true); eq(Status(w, p), "unknown")
+		local before, calls, sends = #p.printed, #p.win.calls, #w.sent
+		w:Fire(p, "MAIL_INBOX_UPDATE"); w:Fire(p, "TRADE_SHOW")
+		eq(w:As(p, p.ns.Dues.PayerReminder, "mail"), false, stage)
+		eq(w:As(p, p.ns.Dues.PayerReminder, "trade"), false, stage)
+		eq(saved.reminded, nil); eq(#p.printed, before); eq(#p.win.calls, calls); eq(#w.sent, sends)
+		local lines = {}; w:As(p, p.ns.Dues.SummaryLines, lines)
+		for _, line in ipairs(lines) do
+			for _, label in ipairs({ p.ns.L.DUES_PAYER_REMIND_ON, p.ns.L.DUES_PAYER_REMIND_OFF, p.ns.L.DUES_PAYER_DISMISS }) do
+				eq(line.text and line.text:find(label, 1, true) ~= nil, false, "no inactive reminder control")
+			end
+		end
+		for _, item in ipairs(w:As(p, p.ns.Consent.Items)) do eq(item.key == "dues-reminder", false, "Privacy hides the inactive reminder") end
+	end
+	Intent(w, p); eq(Status(w, p), "unknown", "deliberate payment preparation remains available")
+	M.NoErrors(w)
+end)
+
 test("Dues payer loop: local reminders are once per reset, dismissible and opt-out, never fill, send, accept or sanction", function()
-	local w, p, t = Setup()
+	local w, p, t = Setup(true)
 	local calls, sent = #p.win.calls, #w.sent
 	w:Fire(p, "MAIL_INBOX_UPDATE")
 	local s = p.rdb.duesPayer[p.name]; eq(s.reminded, p.ns.Dues.Week())
@@ -173,7 +299,7 @@ end)
 
 test("Dues payer loop: instance and combat suppress the actual local reminder without consuming its reset or changing manual payment", function()
 	for _, busy in ipairs({ "instance", "combat" }) do
-		local w, p = Setup()
+		local w, p = Setup(true)
 		p[busy] = true
 		local before, calls, sends = #p.printed, #p.win.calls, #w.sent
 		eq(w:As(p, p.ns.Dues.PayerReminder, "mail"), false, busy)
@@ -327,7 +453,7 @@ test("Dues payer loop: the same short name on another linked realm cannot retrie
 end)
 
 test("Dues payer loop: real Privacy choice is per character, local only, never pending or an automatic popup", function()
-	local w, p, t = Setup()
+	local w, p, t = Setup(true)
 	local C, key = p.ns.Consent, "dues-reminder"
 	eq(w:As(p, C.Answer, key), true, "local reminder default, not a new sharing default")
 	local item

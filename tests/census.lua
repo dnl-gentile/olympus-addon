@@ -1773,3 +1773,168 @@ test("alts: the send path records a newly observed guild even without a delivere
 		eq(c.Alts.Send(false), false, "repeats remain paced")
 	end)
 end)
+
+-- Core can recover its native realm after login. Real Data.lua timers, retained
+-- stores and transport permits must switch together without installing timers twice.
+local function RecoveryCensusWorld()
+	local w = GroupWorld("Holder-Realm")
+	w.periodic, w.permits = {}, {}
+	w.ns.Every = function(_, name) w.periodic[name] = (w.periodic[name] or 0) + 1 end
+	w.ns.Comm.SendChunked = function(payload, _, dist, target, options)
+		w.sent[#w.sent + 1] = payload
+		w.permits[#w.permits + 1] = options
+		return true
+	end
+	w.ns.rdb.guilds["Olympus Dawn"] = { total = 640, online = 40, avgLevel = 30,
+		t = w.clock, st = w.clock, zones = {}, from = "Launchpve" }
+	return w
+end
+local function RecoverCensus(w, store)
+	local old = w.ns.group
+	w.ns.rdb, w.ns.realm, w.ns.group = store, "Launchrp", "Launchrp"
+	w.Fire("REALM_IDENTITY_CHANGED", "Launchpve", old)
+end
+
+test("census realm recovery: old answer and startup timers cannot send on the new scope; fresh asks are scheduled once", function()
+	local w = RecoveryCensusWorld()
+	w.Fire("INIT")
+	assert(w.D.ReceiveGlobalCensus("CHANNEL", "Late-Realm", ("CG~1~Q~%d~0~0"):format(w.clock)))
+	local oldTimers = w.timers
+	w.timers = {}
+	local store = { guilds = { ["Olympus Dawn"] = { total = 300, online = 20, avgLevel = 30,
+		t = w.clock, st = w.clock, zones = {}, from = "Launchrp" } }, seen = {} }
+	RecoverCensus(w, store)
+	local fresh = #w.timers
+	eq(fresh, 3, "new context schedules its own bounded startup asks/broadcast")
+	for _, timer in ipairs(oldTimers) do timer.fn() end
+	eq(#w.sent, 0, "pending old answers and queries must not send in the recovered context")
+	eq(#w.timers, fresh, "old broadcasts do not start a second periodic collector")
+	assert(w.D.ReceiveGlobalCensus("CHANNEL", "Late-Realm", ("CG~1~Q~%d~0~0"):format(w.clock)))
+	eq(#w.timers, fresh + 1, "the old pending flag cannot suppress a new-scope answer")
+	w.timers[#w.timers].fn()
+	eq(#w.sent, 2, "claim and actual new-scope census leave after the normal delay")
+	assert(w.sent[2]:find("Olympus Dawn,300,20", 1, true), "new rows, never the old count")
+	eq(w.periodic["global census ask"], 1, "long-running query installed once")
+end)
+
+test("census realm recovery: queued census bodies lose their permit across a realm/store change", function()
+	local w = RecoveryCensusWorld()
+	assert(w.D.SendGlobalCensus())
+	local guard = w.permits[1]
+	eq(guard.permit(guard.owner, guard.key, "CHANNEL", nil), true)
+	RecoverCensus(w, { guilds = {}, seen = {} })
+	local allowed, why = guard.permit(guard.owner, guard.key, "CHANNEL", nil)
+	eq(allowed, false); eq(why, "scope")
+end)
+
+test("census realm recovery: clean the selected saved store, preserve previous approvals and valid foreign snapshots", function()
+	local w = RecoveryCensusWorld()
+	local oldStore = w.ns.rdb
+	oldStore.approvals = { kept = { signature = "original" } }
+	local held = { group = "ForeverPvP", faction = "Alliance", characters = 1500,
+		people = 1400, guilds = 2, observed = w.clock, src = "author" }
+	w.ns.db.groupCensus = { ["Alliance|ForeverPvP"] = held }
+	local newStore = { guilds = { bad = { total = "invalid" }, ["Olympus Saved"] = {
+		total = "250", online = "10", avgLevel = 30, t = w.clock, st = w.clock, zones = {} } }, seen = {},
+		approvals = { retained = { signature = "untouched" } }, censusGlobal = { bad = { total = "invalid" } } }
+	RecoverCensus(w, newStore)
+	eq(newStore.guilds.bad, nil); eq(newStore.guilds["Olympus Saved"].total, 250)
+	eq(newStore.censusGlobal.bad, nil)
+	eq(newStore.approvals.retained.signature, "untouched")
+	eq(oldStore.approvals.kept.signature, "original"); eq(oldStore.guilds["Olympus Dawn"].total, 640)
+	eq(w.ns.db.groupCensus["Alliance|ForeverPvP"], held, "original dated provenance survives")
+	eq(w.D.Evening().samples, 0)
+end)
+
+test("census realm recovery: witnesses heard on the old channel cannot form new-channel consensus", function()
+	local w = RecoveryCensusWorld()
+	w.ns.rdb.guilds = {}
+	w.D.ReceiveGroupCensus("CHANNEL", "First-Realm", Say(w, { { "ForeignRealm", "Alliance", 3000, 2500 } }))
+	eq(w.D.Groups().characters, 0)
+	RecoverCensus(w, { guilds = {}, seen = {} })
+	w.D.ReceiveGroupCensus("CHANNEL", "Second-Realm", Say(w, { { "ForeignRealm", "Alliance", 3000, 2500 } }))
+	eq(w.D.Groups().characters, 0, "only one independent witness was heard in this context")
+	w.D.ReceiveGroupCensus("CHANNEL", "Third-Realm", Say(w, { { "ForeignRealm", "Alliance", 3000, 2500 } }))
+	eq(w.D.Groups().characters, 3000, "the normal two-person policy still works")
+end)
+
+
+test("census realm recovery: invalidate summaries before transport reset without notifying the UI mid-transition", function()
+	local w = RecoveryCensusWorld()
+	local before = w.D.Revision()
+	local checked = false
+	w.ns.On("REALM_IDENTITY_CHANGED", function()
+		eq(w.fires, 0, "later listeners must finish before Core notifies views")
+		assert(w.D.Revision() > before, "summary caches already invalidated")
+		checked = true
+	end)
+	RecoverCensus(w, { guilds = {}, seen = {} })
+	eq(checked, true)
+	w.ns.Fire("DATA_CHANGED")
+	eq(w.fires, 1, "the lifecycle owner sends one final notification")
+end)
+
+
+test("census realm recovery: an old batched notification cannot flush a new realm's pending data", function()
+	local w = RecoveryCensusWorld()
+	w.D.ChangedSoon()
+	local old = w.timers[#w.timers]
+	RecoverCensus(w, { guilds = {}, seen = {} })
+	w.D.ChangedSoon()
+	local current = w.timers[#w.timers]
+	eq(current.where, "census changed", "the new realm can schedule its own update")
+	assert(current ~= old)
+	old.fn()
+	eq(w.fires, 0, "old callbacks cannot consume the new realm's dirty flag")
+	current.fn()
+	eq(w.fires, 1)
+end)
+
+test("census linked-store callbacks: a manual merge keeps batched changes live across A to B to A", function()
+	local w = RecoveryCensusWorld()
+	local first = w.ns.rdb
+	w.D.ChangedSoon()
+	local notify = w.timers[#w.timers]
+	-- Core.LinkRealms replaces the selected store and calls ChangedNow, without
+	-- a native identity event: these logical contexts intentionally coalesce.
+	w.ns.rdb, w.ns.group = { guilds = {}, seen = {} }, "Launchpve+Launchrp"
+	w.D.ChangedNow(); w.D.ChangedSoon()
+	notify.fn()
+	eq(w.fires, 2, "the current merged-store change cannot be suppressed by a discarded old notification")
+	w.D.ChangedSoon()
+	local nextNotify = w.timers[#w.timers]
+	assert(nextNotify ~= notify, "the previous notification cleared its pending flag")
+	w.ns.rdb, w.ns.group = first, "Launchpve"
+	w.D.ChangedNow(); w.D.ChangedSoon()
+	nextNotify.fn()
+	eq(w.fires, 4, "returning to the first store still publishes the current dirty view")
+	notify.fn(); eq(w.fires, 4, "completed callbacks have no dirty work to publish twice")
+end)
+
+test("census linked-store callbacks: a pending global answer uses merged rows and does not remain pending forever", function()
+	local w = RecoveryCensusWorld()
+	assert(w.D.ReceiveGlobalCensus("CHANNEL", "Late-Realm", ("CG~1~Q~%d~0~0"):format(w.clock)))
+	local answer = w.timers[#w.timers]
+	eq(answer.where, "global census answer")
+	w.ns.rdb, w.ns.group = { guilds = { ["Olympus Merged"] = { total = 300, online = 20, avgLevel = 30,
+		t = w.clock, st = w.clock, zones = {}, from = "Launchpve" } }, seen = {} }, "Launchpve+Launchrp"
+	w.D.ChangedNow()
+	answer.fn()
+	eq(#w.sent, 2, "claim and fresh merged census follow the existing delayed answer")
+	assert(w.sent[2]:find("Olympus Merged,300,20", 1, true), "the callback builds from the current merged rows")
+	assert(not w.sent[2]:find("Olympus Dawn", 1, true), "old store rows are never captured as the answer")
+	w.clock = w.clock + w.D.GLOBAL_ANSWER_GAP + 1
+	local count = #w.timers
+	assert(w.D.ReceiveGlobalCensus("CHANNEL", "Later-Realm", ("CG~1~Q~%d~0~0"):format(w.clock)))
+	eq(#w.timers, count + 1, "a completed answer cannot permanently suppress future queries")
+end)
+
+test("census linked-store callbacks: already queued physical census payloads remain bound to their original store", function()
+	local w = RecoveryCensusWorld()
+	assert(w.D.SendGlobalCensus())
+	local permit = w.permits[1]
+	w.ns.rdb, w.ns.group = { guilds = {}, seen = {} }, "Launchpve+Launchrp"
+	w.D.ChangedNow()
+	local allowed, why = permit.permit(permit.owner, permit.key, "CHANNEL", nil)
+	eq(allowed, false); eq(why, "scope")
+end)

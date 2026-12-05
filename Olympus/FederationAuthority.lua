@@ -262,7 +262,7 @@ function A.Make(kind, content, guild)
 	if not handlers[kind] or not Wire(content, 1800) or not Field(guild, 72) or not (ns.FederationProgram.BaseEnrolled or ns.FederationProgram.IsEnrolled)(guild) then return nil, "content" end
 	local wire, cert = Own(kind, guild)
 	if not wire then return nil, cert end
-	if kind ~= "milestones" and not ns.FederationProgram.Role(ns.me, guild) and not ns.IsHighCouncillor(ns.me) and not ns.IsAuthorName(ns.me) then return nil, "role" end
+	if kind ~= "milestones" and not ns.FederationProgram.Role(ns.me, guild) and not ns.IsOwnHighCouncillor() and not ns.IsAuthorName(ns.me) then return nil, "role" end
 	if kind == "suspension" then
 		local roster = ns.Roster.Fresh()
 		if not roster or not Same(roster.guild, guild) or ns.Roster.RankOf(ns.me) ~= 0 then return nil, "roster" end

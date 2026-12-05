@@ -730,6 +730,7 @@ test("hop sighting integration: Hop never installs one sighting as King authorit
 		h.RealmOf = function(n) return n and n:match("%-(.+)$") end
 		h.KingCharacter = function() return KING:match("^(.-)%-") end
 		h.IsKingCharacter = function(n) return n == KING end
+		h.IsOwnKingCharacter = function() return h.IsKingCharacter(h.me) end
 		h.KingName = function() return "Asmon" end
 		h.Data = { FRESH = 300, KnownRank = function() return 0 end }
 		h.Layers = { Of = function() return nil end, Mine = function() return nil end, CurrentMap = function() return 1453 end,

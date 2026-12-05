@@ -203,7 +203,8 @@ end
 local function RelayClient()
 	local R = ns.Relay
 	return type(R) == "table" and not R.missing and type(R.On) == "function" and R.On() == true
-		and type(R.IsRelay) == "function" and R.IsRelay(ns.me) == true
+		and ((type(R.IsOwnRelay) == "function" and R.IsOwnRelay() == true)
+			or (R.IsOwnRelay == nil and type(R.IsRelay) == "function" and R.IsRelay(ns.me) == true))
 end
 Builds.RelayClient = RelayClient
 local function IsRelayName(name)
@@ -214,9 +215,9 @@ end
 local function Privy()
 	if type(ns.me) ~= "string" then return false end
 	if ns.Roster and ns.Roster.IsOfficer and ns.Roster.IsOfficer() then return true end
-	return (ns.IsHighCouncillor ~= nil and ns.IsHighCouncillor(ns.me) == true)
-		or (ns.IsAuthorName ~= nil and ns.IsAuthorName(ns.me) == true)
-		or (ns.IsKingCharacter ~= nil and ns.IsKingCharacter(ns.me) == true)
+	return (ns.IsOwnHighCouncillor ~= nil and ns.IsOwnHighCouncillor() == true)
+		or (type(ns.IsOwnAuthor) == "function" and ns.IsOwnAuthor() == true)
+		or (ns.IsOwnKingCharacter ~= nil and ns.IsOwnKingCharacter() == true)
 		or RelayClient()
 end
 -- Who sends and keeps the shared list: a guild master or an officer (our own rank, the server's),
@@ -601,7 +602,7 @@ end
 -- characters online. How many went.
 function Builds.Prompt(now)
 	now = now or ns.Now()
-	if not (ns.IsAuthorName ~= nil and ns.IsAuthorName(ns.me) == true) or not RelayClient() then return 0 end
+	if not (type(ns.IsOwnAuthor) == "function" and ns.IsOwnAuthor() == true) or not RelayClient() then return 0 end
 	local W = ns.Workshop
 	if type(W) ~= "table" or W.missing or type(W.AskUpdate) ~= "function" or type(W.Latest) ~= "function" or not W.Latest() then return 0 end
 	local list = Store()

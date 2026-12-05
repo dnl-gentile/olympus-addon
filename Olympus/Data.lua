@@ -35,6 +35,18 @@ Data.MAX_GUILDS = 300
 -- at once, before it takes its place, as every report did before 1.2.1.
 Data.NOTIFY_GAP = 1
 local revision, notifyQueued, notifyDirty = 0, false, false
+-- Core may discover the native realm after INIT/LOGIN. One-off network work belongs
+-- to the context that scheduled it; the periodic collectors remain installed once.
+local censusEpoch = 0
+local function CensusAfter(seconds, where, fn)
+	local epoch = censusEpoch
+	ns.After(seconds, where, function()
+		-- Native identity changes cancel this work and reset its pending flags.
+		-- LinkRealms merges logical stores without changing that identity: its
+		-- callbacks must still clear flags and build fresh payloads from the merge.
+		if epoch == censusEpoch then fn() end
+	end)
+end
 local unseen = {} -- the rows taken since DATA_CHANGED last went out (emptied each time it does)
 function Data.Revision() return revision end
 local function Tell()
@@ -55,7 +67,7 @@ function Data.ChangedSoon(row)
 	if row ~= nil then unseen[row] = true end
 	if notifyQueued then return end
 	notifyQueued = true
-	ns.After(Data.NOTIFY_GAP, "census changed", Notify)
+	CensusAfter(Data.NOTIFY_GAP, "census changed", Notify)
 end
 -- A change the player made: DATA_CHANGED now, which answers for what was waiting too.
 function Data.ChangedNow()
@@ -196,7 +208,7 @@ local function CleanSavedReport(name, g, now)
 	return true
 end
 
-ns.On("INIT", function()
+local function PrepareSavedReports()
 	local now = ns.Now()
 	for name, g in pairs(ns.rdb.guilds) do
 		if not CleanSavedReport(name, g, now) then
@@ -258,7 +270,8 @@ ns.On("INIT", function()
 		seen[pair[1]] = nil
 		if type(old) ~= "table" or (e.t or 0) > (old.t or 0) then seen[pair[2]] = e end
 	end
-end)
+end
+ns.On("INIT", PrepareSavedReports)
 
 -- Olympus guilds seen online with /who (census Refresh, Join screen), per realm:
 -- [guild] = { online = players seen, capped = more may be online, t }. Kept apart from the
@@ -1136,6 +1149,25 @@ local function GlobalTrusted(name)
 	if Hop() == "O" then return false end
 	return OwnWord(name) or RelayAsk("HopTrusted") ~= false
 end
+-- A bare wire name cannot inherit the native character's roles. Only local
+-- publication asks Core about the character whose GUID selected this store.
+local function OwnAuthorIdentity()
+	if ns.realm ~= "?" then return AuthorIdentity(ns.me) end
+	return ns.IsOwnAuthor and ns.IsOwnAuthor() == true
+end
+local function OwnGlobalTrusted()
+	if ns.realm ~= "?" then return GlobalTrusted(ns.me) end
+	return OwnAuthorIdentity() or (ns.IsOwnKingCharacter and ns.IsOwnKingCharacter() == true)
+		or (ns.IsOwnHighCouncillor and ns.IsOwnHighCouncillor() == true)
+end
+-- While only the family is known, the current roster and a direct, qualified
+-- reporter are evidence for a trusted publication. Retained relay rows are not.
+local function OwnScopedReport(g)
+	if g == lastLocal then return true end
+	local login = ns.Comm and ns.Comm.loginAt
+	return g.fh == true and login ~= nil and (tonumber(g.t) or 0) >= login
+		and type(g.reporterFull) == "string" and ns.ForeverFamily(ns.RealmOf(g.reporterFull)) == ns.group
+end
 -- (1.5.5) What the census took, left unproven and refused (Data.CensusStats, for /oly bug).
 Data.CENSUS_REFUSALS = 5 -- the last refusals kept, with their reason
 local censusStats = { cg = { trusted = 0, witnessed = 0, lone = 0, refused = 0, messages = 0, echo = 0, invalid = 0 },
@@ -1310,10 +1342,10 @@ function Data.GlobalWitnesses(name)
 end
 
 function Data.CaptureGlobalCensus()
-	if not GlobalTrusted(ns.me) then return 0 end
+	if not OwnGlobalTrusted() then return 0 end
 	local n, now = 0, ns.Now()
 	for name, g in pairs(ns.rdb.guilds or {}) do
-		if LocalReport(g) then
+		if LocalReport(g) and (ns.realm ~= "?" or OwnScopedReport(g)) then
 			local row = GlobalRow(name, tonumber(g.total) or 0, tonumber(g.online) or 0, Data.AvgTenths(g) or 0, ObservationTime(g))
 			if row and GlobalTake(row, ns.me, now) then n = n + 1 end
 		end
@@ -1347,16 +1379,18 @@ end
 -- row it heard from anyone else, nor a global one.
 local function SendableRows()
 	local provisional = RelayAsk("ServingProvisional") == true
-	if not provisional and GlobalTrusted(ns.me) then
+	local trusted = not provisional and OwnGlobalTrusted()
+	local ownScope = trusted and ns.realm == "?"
+	if trusted and not ownScope then
 		Data.CaptureGlobalCensus()
 		local rows = {}
 		for _, e in ipairs(GlobalRows()) do if not e.rg then rows[#rows + 1] = e end end
 		return rows
 	end
 	local byKey, now = {}, ns.Now()
-	if not provisional then for _, e in ipairs(GlobalRows()) do byKey[e.name:lower()] = e end end
+	if not provisional and not ownScope then for _, e in ipairs(GlobalRows()) do byKey[e.name:lower()] = e end end
 	for name, g in pairs(ns.rdb.guilds or {}) do
-		if LocalReport(g) and (not provisional or g.fh == true or g.mine == true) then
+		if LocalReport(g) and (not ownScope or OwnScopedReport(g)) and (not provisional or g.fh == true or g.mine == true) then
 			local observed = ObservationTime(g)
 			local row = now - observed <= Data.KEEP and GlobalRow(name, math.min(tonumber(g.total) or 0, ns.Codec.GUILD_CAP),
 				math.min(tonumber(g.online) or 0, ns.Codec.GUILD_CAP), Data.AvgTenths(g) or 0, observed) or nil
@@ -1443,7 +1477,7 @@ local function RotateGlobalRows(rows, baseline, budget, now)
 end
 
 function Data.GlobalCensusPayload()
-	if not GlobalTrusted(ns.me) and not GlobalMember() then return nil end
+	if not OwnGlobalTrusted() and not GlobalMember() then return nil end
 	local now, scoped = math.floor(ns.Now()), ScopedGroup(ns.group)
 	local head, out = ("CG~%d~S~%d~"):format(Data.GLOBAL_PROTOCOL, now), {}
 	if scoped then head = ("CG~2~S~%d~%s~%s~"):format(now, ns.group, ns.faction or "Alliance") end
@@ -1465,7 +1499,7 @@ end
 function Data.SendGlobalCensus()
 	-- Quiet presence (Core.lua): no snapshot of ours, which would name us as its sender online.
 	if ns.QuietPresence and ns.QuietPresence() then return false end
-	local trusted = GlobalTrusted(ns.me)
+	local trusted = OwnGlobalTrusted()
 	if not trusted and not GlobalMember() then return false end
 	local payload = Data.GlobalCensusPayload()
 	if not payload or payload:sub(-1) == "~" then return false end
@@ -1479,10 +1513,12 @@ function Data.SendGlobalCensus()
 	-- the channel's lane alone, and only while this client still holds what it sent as (a trusted
 	-- relay's trust, or a member's membership).
 	local key = "census-global"
+	local epoch, store, group = censusEpoch, ns.rdb, ns.group
 	return ns.Comm.SendChunked(payload, false, "CHANNEL", nil, { owner = Data, key = key,
 		permit = function(_, guardKey, dist, target)
+			if epoch ~= censusEpoch or store ~= ns.rdb or group ~= ns.group then return false, "scope" end
 			if guardKey ~= key or dist ~= "CHANNEL" or target ~= nil then return false, "lane" end
-			if trusted and not GlobalTrusted(ns.me) then return false, "trust" end
+			if trusted and not OwnGlobalTrusted() then return false, "trust" end
 			if not trusted and not GlobalMember() then return false, "member" end
 			return true
 		end })
@@ -1515,7 +1551,7 @@ local function Behind(n, newest)
 	return mine > n or mineNewest > (newest or 0) + Data.FRESH
 end
 local function AnswerAsk(body, now)
-	local trusted = GlobalTrusted(ns.me)
+	local trusted = OwnGlobalTrusted()
 	if not trusted and not GlobalMember() then return true end
 	if now - globalLastAnswered < Data.GLOBAL_ANSWER_GAP or globalAnswerPending then return true end
 	local n, newest = tostring(body or ""):match("^(%d+)~(%d+)$")
@@ -1523,10 +1559,10 @@ local function AnswerAsk(body, now)
 	globalAnswerPending = true
 	local heardAt = globalLastHeard
 	local delay = trusted and math.random(2, 9) or (Data.MEMBER_ANSWER_AFTER + math.random(0, Data.MEMBER_ANSWER_SPREAD))
-	ns.After(delay, "global census answer", function()
+	CensusAfter(delay, "global census answer", function()
 		globalAnswerPending = false
 		if ns.Now() - globalLastAnswered < Data.GLOBAL_ANSWER_GAP then return end
-		if GlobalTrusted(ns.me) then
+		if OwnGlobalTrusted() then
 			if globalLastHeard <= heardAt and Data.SendGlobalCensus() then globalLastAnswered = ns.Now() end
 			return
 		end
@@ -2189,8 +2225,8 @@ local AUTHOR_SAYS = { own = true, relay = true, witnessed = true, author = true 
 function Data.GroupCensusPayload(now)
 	now = now or ns.Now()
 	SettleGroups(now)
-	local trusted = GlobalTrusted(ns.me)
-	local author = trusted and AuthorIdentity(ns.me)
+	local trusted = OwnGlobalTrusted()
+	local author = trusted and OwnAuthorIdentity()
 	local rows, byOrigin = {}, {}
 	local side = OurFaction()
 	for _, e in pairs(GroupStore()) do
@@ -2202,7 +2238,8 @@ function Data.GroupCensusPayload(now)
 		-- it counts until a newer one replaces it (Data.Groups), so a holder keeps carrying it to late clients.
 		-- A witnessed row (two untrusted looks agreeing) is said only while it counts, GROUP_COUNT.
 		if row and not say and trusted and e.group == row.group and not e.rg then
-			if author then say = AUTHOR_SAYS[e.src] == true and (LASTING_SRC[e.src] == true or now - row.observed <= Data.GROUP_COUNT)
+			if ns.realm == "?" then say = e.src == "own"
+			elseif author then say = AUTHOR_SAYS[e.src] == true and (LASTING_SRC[e.src] == true or now - row.observed <= Data.GROUP_COUNT)
 			else say, heard = e.src == "own" or e.src == "author", groupHeardLedger end
 		end
 		if say and not e.unscoped and row.group ~= GroupField(ns.group) and Listed(row.group)
@@ -2225,7 +2262,7 @@ end
 
 function Data.SayGroupCensus()
 	if ns.QuietPresence and ns.QuietPresence() then return false end
-	if not GlobalTrusted(ns.me) and not GlobalMember() then return false end
+	if not OwnGlobalTrusted() and not GlobalMember() then return false end
 	local now = ns.Now()
 	local payload, origin, index, observed
 	-- (1.5.5) The author's checked look of an origin first, when one is due here (Data.AttestPayload).
@@ -2235,12 +2272,14 @@ function Data.SayGroupCensus()
 	if not payload and Data.PortablePayload then payload, origin, index, observed = Data.PortablePayload(now, true) end
 	if not payload and now - legacySent >= Data.GROUP_SAY_EVERY then payload = Data.GroupCensusPayload(now) end
 	if not payload then return false end
-	local trusted = GlobalTrusted(ns.me)
+	local trusted = OwnGlobalTrusted()
 	local key = (attest and "census-attest" or "census-groups") .. (origin and ":" .. origin or "")
+	local epoch, store, group = censusEpoch, ns.rdb, ns.group
 	local accepted = ns.Comm.SendChunked(payload, false, "CHANNEL", nil, { owner = Data, key = key,
 		permit = function(_, guardKey, dist, target)
+			if epoch ~= censusEpoch or store ~= ns.rdb or group ~= ns.group then return false, "scope" end
 			if guardKey ~= key or dist ~= "CHANNEL" or target ~= nil then return false, "lane" end
-			if trusted and not GlobalTrusted(ns.me) then return false, "trust" end
+			if trusted and not OwnGlobalTrusted() then return false, "trust" end
 			if not trusted and not GlobalMember() then return false, "member" end
 			return true
 		end }) == true
@@ -2466,7 +2505,8 @@ function Data.CaptureGroupDetails(s, now)
 	local rows, observed = {}, 0
 	for _, e in ipairs(s.guilds or {}) do
 		local g = e.g
-		local r = e.counted and type(g) == "table" and GlobalRow(e.name, g.total, g.online or 0, Data.AvgTenths(g) or 0, ObservationTime(g))
+		local r = e.counted and type(g) == "table" and (ns.realm ~= "?" or (LocalReport(g) and OwnScopedReport(g)))
+			and GlobalRow(e.name, g.total, g.online or 0, Data.AvgTenths(g) or 0, ObservationTime(g))
 		if r then rows[r.name:lower()] = r; observed = math.max(observed, r.observed) end
 	end
 	local bounded = DetailRows(DetailBody(rows))
@@ -2602,7 +2642,7 @@ function Data.SayGroupDetails()
 	local keys = {}
 	-- (1.5.4: our side's capsules alone, as GroupCensusPayload says only our side's rows.)
 	-- (1.5.5) The author's client says its own capsules of the Forever families too (his count of each).
-	local author = GlobalTrusted(ns.me) and AuthorIdentity(ns.me)
+	local author = OwnAuthorIdentity()
 	for key, e in pairs(DetailStore()) do
 		if e.faction == OurFaction() and (not ScopedGroup(e.group) or (author and e.source == "own")) and not e.unscoped
 			and Listed(e.group) and e.group ~= GroupField(ns.group) then keys[#keys + 1] = key end
@@ -2620,8 +2660,11 @@ function Data.SayGroupDetails()
 		local known = heard and heard.here == GroupKey(OurFaction(), GroupField(ns.group) or "?") and heard.body == body
 		if body ~= "" and not known then
 			local payload = ("CX~2~S~%d~%s~%s~%s"):format(ns.Now(), e.group, e.faction, body)
+			local epoch, store, group = censusEpoch, ns.rdb, ns.group
 			return ns.Comm.SendChunked(payload, false, "CHANNEL", nil, { owner = Data, key = "census-group-details",
 				permit = function(_, guardKey, dist, target)
+					if epoch ~= censusEpoch or store ~= ns.rdb or group ~= ns.group then return false, "scope" end
+					if author and ScopedGroup(e.group) and not OwnAuthorIdentity() then return false, "trust" end
 					return guardKey == "census-group-details" and dist == "CHANNEL" and target == nil and GlobalMember(), "member"
 				end }) == true
 		end
@@ -2809,14 +2852,14 @@ end
 -- did not take or the author did not sign; one past GROUP_KEEP (an own look, PortableTrim) on the author's
 -- client alone, whose characters' looks count on a trusted hop (AuthorLook): anyone else's would be refused.
 local function Carried(e, now, author)
-	if not e.own and not e.signed and NamesUs(e.observer) then return false end
-	return now - e.observed <= Data.GROUP_KEEP or author
+	if not e.own and not e.signed and (NamesUs(e.observer) or (author and AuthorIdentity(e.observer))) then return false end
+	return now - e.observed <= Data.GROUP_KEEP or (author and (ns.realm ~= "?" or e.own or e.signed))
 end
 function Data.PortablePayload(now, sending)
 	now = now or ns.Now()
 	PortableTrim(now)
 	local store, best, keys = PortableStore(), {}, {}
-	local author = AuthorIdentity(ns.me)
+	local author = OwnAuthorIdentity()
 	for key, e in pairs(store) do
 		if Listed(e.group) and Carried(e, now, author) then
 			local origin = GroupKey(e.faction, e.group)
@@ -3032,7 +3075,7 @@ function Data.CensusStats()
 end
 
 local function SaySoon()
-	ns.After(math.random(0, Data.GROUP_SAY_SPREAD), "census groups", function()
+	CensusAfter(math.random(0, Data.GROUP_SAY_SPREAD), "census groups", function()
 		ns.SafeCall("census groups", Data.SayGroupCensus)
 		ns.SafeCall("census group details", Data.SayGroupDetails)
 		if not groupTicker then
@@ -3045,7 +3088,7 @@ local function SaySoon()
 	end)
 end
 
-ns.On("INIT", function()
+local function PrepareCensusStore()
 	Data.MigrateCensusScope()
 	local store, now = GlobalStore(), ns.Now()
 	for key, e in pairs(store) do
@@ -3067,20 +3110,45 @@ ns.On("INIT", function()
 			end
 		end
 	end
-	if ns.Comm and ns.Comm.Handle then ns.Comm.Handle("CG", Data.ReceiveGlobalCensus) end
 	TrimGlobal()
-	ns.After(20, "global census ask", Data.AskGlobalCensus)
-	-- (1.4.0) Once more after the evening's first minutes, when more of the army is on.
-	ns.After(20 + Data.GLOBAL_ASK_AGAIN, "global census ask again", Data.AskGlobalCensus)
-	ns.Every(Data.GLOBAL_ASK_EVERY, "global census ask", Data.AskGlobalCensus)
-	-- Every server's numbers: foreign origins leave promptly in bounded turns after login;
-	-- unchanged origins repeat at most once per half hour. Own looks are kept at logout/sampling.
-	if ns.Comm and ns.Comm.Handle then ns.Comm.Handle("CX", Data.ReceiveGroupCensus) end
-	-- (1.5.5) The author's checked looks (QA): taken by every 1.5.5 client, ignored by older ones.
-	if ns.Comm and ns.Comm.Handle then ns.Comm.Handle("QA", Data.ReceiveAttest) end
 	PruneGroups(now)
 	PruneDetails(now)
-	ns.After(Data.GROUP_SAY_AFTER, "census groups", SaySoon)
+end
+local function ScheduleCensus()
+	CensusAfter(20, "global census ask", Data.AskGlobalCensus)
+	-- Once more after the evening's first minutes, when more of the army is on.
+	CensusAfter(20 + Data.GLOBAL_ASK_AGAIN, "global census ask again", Data.AskGlobalCensus)
+	CensusAfter(Data.GROUP_SAY_AFTER, "census groups", SaySoon)
+end
+ns.On("INIT", function()
+	PrepareCensusStore()
+	if ns.Comm and ns.Comm.Handle then
+		ns.Comm.Handle("CG", Data.ReceiveGlobalCensus)
+		ns.Comm.Handle("CX", Data.ReceiveGroupCensus)
+		ns.Comm.Handle("QA", Data.ReceiveAttest)
+	end
+	ScheduleCensus()
+	ns.Every(Data.GLOBAL_ASK_EVERY, "global census ask", Data.AskGlobalCensus)
+end)
+
+ns.On("REALM_IDENTITY_CHANGED", function()
+	censusEpoch = censusEpoch + 1
+	notifyQueued, notifyDirty = false, false
+	-- Drop only session caches and suppression. Saved reports/approvals stay in their
+	-- own realm store, and valid account-wide foreign observations remain available.
+	unseen, repeats, heard, senderGuild, lastLocal = {}, {}, {}, {}, nil
+	globalLastAnswered, globalLastHeard, globalAnswerPending, answersHeard = 0, 0, false, {}
+	groupHeard, groupHeardLedger, groupWitness = {}, {}, {}
+	portableCursor, portableSent, legacySent = 0, {}, -math.huge
+	attestCursor, attestSent, attestHeard = 0, {}, {}
+	detailWitness, detailHeard, detailCursor, signTried = {}, {}, 0, {}
+	PrepareSavedReports()
+	PrepareCensusStore()
+	Data.ResetEvening()
+	ScheduleCensus()
+	-- Core sends DATA_CHANGED after every realm listener has finished. Invalidate
+	-- cached summaries now, but do not expose them before Comm resets loginAt.
+	revision = revision + 1
 end)
 
 -- Tonight's count (1.1, Fern's #16): this client's own view of the evening, from the reports it

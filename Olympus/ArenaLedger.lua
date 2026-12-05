@@ -1518,7 +1518,7 @@ local clerking = false
 function LG.MayClerk()
 	local R = ns.ArenaRoles
 	if R.IsKing(ns.me) or Arena.TestBuild() then return false end
-	if not (R.IsPublicArbiter(ns.me, "L") or ns.IsHighCouncillor(ns.me)) then return false end
+	if not (R.IsPublicArbiter(ns.me, "L") or ns.IsOwnHighCouncillor()) then return false end
 	return Arena.Heavy("L") ~= nil
 end
 

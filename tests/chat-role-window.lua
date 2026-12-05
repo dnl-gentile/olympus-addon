@@ -1,6 +1,122 @@
 local ns, test, eq, WithWindow, WithGamepadUI = ...
 local ROOT = debug.getinfo(1, "S").source:sub(2):match("^(.*)tests[/\\]chat%-role%-window%.lua$") or "./"
 
+-- Max's 1.6.5 request is for the Olympus tab's actual sender headers. Keep Borders' real
+-- identity/texture resolver: neither the history's guild nor a claimed role grants a mark.
+local function WithRoleHeaders(fn)
+	WithWindow(function(w)
+		local saved = { council = ns.rdb.council, icons = ns.rdb.councilIcons, marks = ns.db.chatMarks,
+			masked = ns.CouncilMasked, cover = ns.Cover, roster = ns.Roster.byName,
+			hides = ns.Moderation.Hides, history = ns.Channels.History, rooms = ns.ChatRooms.History, texture = C_Texture }
+		local speaker = "Role Speaker-" .. ns.realm
+		local lines = { { t = 100, sender = speaker, guild = "Olympus II", text = "first role line" },
+			{ t = 500, sender = speaker, guild = "Olympus II", text = "second role line" },
+			{ t = 900, sender = "Unknown Role-" .. ns.realm, guild = "Olympus II", role = "council", text = "untrusted role" } }
+		local ok, err = pcall(function()
+			local c = setmetatable({ On = function() end, Every = function() end, RegisterEvent = function() end }, { __index = ns })
+			c.Gate = setmetatable({ Hooks = function() end }, { __index = ns.Gate })
+			assert(loadfile(ROOT .. "Olympus/Borders.lua"))("Olympus", c)
+			ns.Borders = c.Borders
+			C_Texture = { GetAtlasInfo = function() return { width = 32, height = 32 } end }
+			ns.rdb.council = { names = { ["role speaker"] = true }, realm = ns.realm }
+			ns.rdb.councilIcons = { [speaker] = { icon = "INV_Misc_Bone_HumanSkull_01" } }
+			ns.db.chatMarks = true
+			ns.CouncilMasked = function() return false end
+			ns.Cover = { AliasOf = function() end }
+			ns.Roster.byName = {}
+			ns.Moderation.Hides = function() end
+			ns.Channels.History = function() return lines end
+			ns.ChatRooms.History = function() return lines end
+			local f = assert(w.CW.Open("A"))
+			local function Header(entry)
+				for _, b in ipairs(f.bubbles) do
+					if b:IsShown() and b.entry == (entry or lines[1]) then return b.who:GetText() end
+				end
+				error("missing rendered role header")
+			end
+			fn(w, f, Header, speaker, lines)
+		end)
+		ns.rdb.council, ns.rdb.councilIcons, ns.db.chatMarks = saved.council, saved.icons, saved.marks
+		ns.CouncilMasked, ns.Cover, ns.Roster.byName = saved.masked, saved.cover, saved.roster
+		ns.Moderation.Hides, ns.Channels.History, ns.ChatRooms.History, C_Texture = saved.hides, saved.history, saved.rooms, saved.texture
+		if not ok then error(err, 0) end
+	end)
+end
+
+test("1.6.5 Olympus chat role headers: render the existing verified dragon and chosen skull, never a claimed role", function()
+	WithRoleHeaders(function(w, _, Header, speaker, lines)
+		local expected = assert(ns.Borders.ChatName(speaker))
+		assert(expected:find("nameplates-icon-elite-silver", 1, true), "real signed council identity")
+		assert(expected:find("INV_Misc_Bone_HumanSkull_01", 1, true), "existing chosen icon")
+		assert(Header():find(expected, 1, true), "role marks are drawn in the actual bubble header")
+		eq(Header(lines[1]), Header(lines[2]), "the same sender has the same header across messages")
+		assert(not Header(lines[3]):find("|A:", 1, true) and not Header(lines[3]):find("|T", 1, true), "guild and role claims grant no icon")
+		local resolve, calls = ns.Borders.ChatName, 0
+		ns.Borders.ChatName = function(...) calls = calls + 1; return resolve(...) end
+		w.CW.Changed(); w.CW.Render(true)
+		eq(calls, 2, "one lookup per sender, rather than per message")
+		w.CW.Render(true); eq(calls, 2, "ordinary redraw keeps the cached headers")
+	end)
+end)
+
+test("1.6.5 Olympus chat role headers: cached identity follows council changes, cover, masking and net-off", function()
+	WithRoleHeaders(function(w, f, Header, speaker)
+		local function Marked() return Header():find("nameplates-icon-elite-silver", 1, true) ~= nil end
+		assert(Marked())
+		ns.rdb.council.names = {}
+		w.fire("DATA_CHANGED"); f:Fire("OnUpdate", 0.3)
+		eq(Marked(), false, "a received identity update invalidates the old mark")
+		ns.rdb.council.names = { ["role speaker"] = true }
+		w.fire("COUNCIL_MASK_CHANGED"); f:Fire("OnUpdate", 0.3); assert(Marked())
+		ns.Cover.AliasOf = function(who) if who == speaker or who == "Role Speaker" then return "Covered Speaker" end end
+		w.fire("COVER_CHANGED"); f:Fire("OnUpdate", 0.3)
+		assert(Header():find("Covered Speaker", 1, true)); eq(Marked(), false, "cover never reveals the role")
+		ns.Cover.AliasOf = function() end
+		ns.CouncilMasked = function() return true end
+		w.fire("COUNCIL_MASK_CHANGED"); f:Fire("OnUpdate", 0.3); eq(Marked(), false, "the King's council mask hides the role")
+		ns.CouncilMasked = function() return false end
+		ns.Moderation.Hides = function(who) if who == speaker then return { kind = "c" } end end
+		w.fire("NETOFF_CHANGED"); f:Fire("OnUpdate", 0.3); eq(Marked(), false, "net-off never leaves the role on a cached header")
+	end)
+end)
+
+test("1.6.5 Olympus chat role headers: chatmarks preference and both input-mode transitions refresh existing bubbles", function()
+	WithGamepadUI(false, function()
+		WithRoleHeaders(function(w, f, Header)
+			local function Marked() return Header():find("nameplates-icon-elite-silver", 1, true) ~= nil end
+			assert(Marked())
+			ns.db.chatMarks = false; f:Fire("OnUpdate", 0.3); eq(Marked(), false, "off applies to existing bubbles")
+			ns.db.chatMarks = true; f:Fire("OnUpdate", 0.3); assert(Marked(), "on restores the existing marks")
+			WithGamepadUI(true, function()
+				f:Fire("OnUpdate", 0.3); eq(Marked(), false, "a switch to gamepad clears cached marks")
+			end)
+			f:Fire("OnUpdate", 0.3); assert(Marked(), "back to mouse restores the marks")
+		end)
+	end)
+	WithGamepadUI(true, function()
+		WithRoleHeaders(function(_, _, Header)
+			assert(not Header():find("|A:", 1, true) and not Header():find("INV_Misc_Bone_HumanSkull_01", 1, true), "gamepad login has no role mark")
+		end)
+	end)
+end)
+
+test("1.6.5 Olympus chat role headers: ordinary members, missing art and an unavailable resolver stay plain", function()
+	WithRoleHeaders(function(w, _, Header, speaker)
+		local function Plain()
+			assert(not Header():find("|A:", 1, true) and not Header():find("|T", 1, true), "no fabricated or fallback member mark")
+		end
+		C_Texture.GetAtlasInfo = function() end
+		w.CW.Render(); Plain() -- Borders falls back to a member star when this client's dragon is absent.
+		ns.rdb.council.names = {}
+		ns.Roster.byName = { [speaker] = 4 }
+		w.CW.Render(); Plain()
+		ns.Borders.ChatName = function() error("role resolver unavailable") end
+		w.CW.Render(); Plain()
+		ns.Borders = nil
+		w.CW.Render(); Plain()
+	end)
+end)
+
 test("1.2.4 chat performance: census packets coalesce the main window while local message events remain independent", function()
 	WithWindow(function(w)
 		w.CW.Open("A")

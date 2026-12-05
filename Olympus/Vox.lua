@@ -86,7 +86,7 @@ function Vox.GuildMaster() return ns.IsMember() and ns.Roster.MyRank() == 0 end
 
 -- Is this client's own character in that audience? (The receiving end's check.)
 function Vox.InAudience(to)
-	if to == "H" then return ns.IsHighCouncillor(ns.me) end
+	if to == "H" then return ns.IsOwnHighCouncillor() end
 	if to == "M" then return Vox.GuildMaster() end
 	if to == "G" then return ns.IsMember() end
 	return to == "E"

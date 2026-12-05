@@ -1127,3 +1127,37 @@ api:On("PERMISSION_CHANGED", function(_, status)
 end)
 if api:Status() == "granted" then ShowTitle(api:GetProfile()) end
 ```
+
+### Local layout editing
+
+Feature-detect `OlympusAPI.Has("ui.layout-studio")` and use the installed OlympusFxLab addon's registered handle after the player grants it API access. Other handles receive `unauthorized` for every layout method. The bridge changes the appearance of Olympus windows on this installation. The gamepad UI parks the editor. Combat suspends editing. Each window owns its native actions, routing and visibility.
+
+| Handle method | Result |
+| --- | --- |
+| `GetLayoutNodes()` | A detached array of captured widget descriptors. Open the native window to create its tree. |
+| `GetLayoutState()` | `{committed, draft, active}`. The two maps use node IDs as keys. When a draft is inactive, its map mirrors the committed layout. |
+| `OpenLayoutSurface(key)` | Opens a supported native destination from a user action, subject to the main window's access checks. |
+| `PreviewLayout(patches)` | Replaces the entire draft with a dense array of at most 1,024 flat patches. An empty array previews the native defaults. |
+| `CommitLayout()` | Persists the current draft in local saved variables. An anonymous node marked session-only must be removed from the draft before committing. |
+| `CancelLayout()` | Restores the last committed layout. During combat an owner cancellation is queued until combat ends. |
+| `ResetLayout(id?)` | Discards the draft and removes the named committed override, or all overrides when called without an argument. |
+
+Each descriptor contains `id`, `parentId` when applicable, `label`, `kind`, `visible`, `live`, `persistable`, `properties` and `capabilities`. A positioned widget has `rect={x,y,width,height,scale}` in UIParent units, measured from the bottom left. The scale is the widget's effective scale divided by UIParent's. Property widths, heights and offsets are in the widget's own units. The tree is captured under registered Olympus windows, stopping at external extension mount points, restricted objects, depth 12 or 1,024 objects per window. Layout data contains structural labels and visual properties. It omits the rendered contents of text fields, callback functions and widget references.
+
+A patch contains an `id` and any fields whose capability is present. Offsets `dx` and `dy` range from −4,096 to 4,096 and preserve every native anchor. Width and height range from 1 to 8,192. Resizing an anchored widget keeps its top-left corner fixed, matching the lower-right drag handle. Alpha and each component of `color={r,g,b,a}` range from zero to one. The optional `font` selects a native face directly under `Fonts/` with a `.ttf` or `.otf` extension. Font sizes range from 4 to 128, and font flags accept an empty string, `OUTLINE`, `THICKOUTLINE` or `MONOCHROME`. A texture accepts a positive numeric file ID or a native Interface asset path. An atlas takes its native name. Choose one art source per patch. Draw layers accept `BACKGROUND`, `BORDER`, `ARTWORK`, `OVERLAY` or `HIGHLIGHT`. Blend modes accept `BLEND`, `ADD`, `MOD`, `ALPHAKEY` or `DISABLE`.
+
+Example for a root already listed by the inspector:
+
+```lua
+local state = handle:GetLayoutState()
+if state then
+    local patches = {}
+    for id, patch in pairs(state.committed) do
+        if id ~= "main.hd" then patches[#patches + 1] = patch end
+    end
+    patches[#patches + 1] = {id = "main.hd", dx = 12, alpha = 0.95}
+    local previewed, reason = handle:PreviewLayout(patches)
+    -- On the player's Save click, call handle:CommitLayout().
+    -- On Cancel, call handle:CancelLayout().
+end
+```

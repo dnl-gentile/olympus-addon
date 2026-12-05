@@ -1185,6 +1185,7 @@ local function SetAnswer(c, on)
 	-- saving the No. PlayerSightings also withdraws any live observer evidence when its own sharing
 	-- permission is revoked.
 	if not on then
+		if ns.LayoutStudio then ns.LayoutStudio.Revoke(c.key) end
 		-- Release both sides of this handle's host-owned presentation before the saved answer changes.
 		-- Close/disable are safe after a No as well, but doing them here guarantees that revocation is
 		-- an active boundary rather than waiting for the short network leases to expire.
@@ -1225,11 +1226,21 @@ end
 -- opened by itself for it).
 local function Line(c)
 	if not Has("Consent", "Register") then return false end
+	local consentText = Authorized(c) and "API_CONSENT_TEXT" or "API_CONSENT_TEXT_BASIC"
+	local text = consentText
+	if c.key == "olympusfxlab" then
+		text = function()
+			local scope = GetLocale() == "ptBR"
+				and "Permite ao Olympus FX Lab visualizar, editar e salvar a aparência das janelas do Olympus neste computador."
+				or "Allows Olympus FX Lab to preview, edit and save the appearance of Olympus windows on this computer."
+			return scope .. " " .. L[consentText]
+		end
+	end
 	return ns.Consent.Register({
 		key = c.consentKey,
 		label = function() return L.API_CONSENT_LABEL:format(c.title) end,
 		-- An addon that is not authorized is asked only about what it can read (the header's Reserved).
-		text = Authorized(c) and "API_CONSENT_TEXT" or "API_CONSENT_TEXT_BASIC",
+		text = text,
 		explicit = true,
 		adopt = false,
 		version = API.CONSENT_VERSION,
@@ -1964,6 +1975,18 @@ function METHODS.OpenGuildTools(c, section, target)
 	end
 	return true
 end
+-- A local visual edit shares the existing installed-addon consent boundary.
+for _, method in ipairs({ "GetLayoutNodes", "GetLayoutState", "PreviewLayout", "CommitLayout", "CancelLayout", "ResetLayout", "OpenLayoutSurface" }) do
+	local name = method
+	METHODS[name] = function(c, ...)
+		local denied
+		if name ~= "GetLayoutNodes" and name ~= "GetLayoutState" then denied = false end
+		if c.key ~= "olympusfxlab" then return denied, "unauthorized" end
+		if not Granted(c) then return denied, "permission" end
+		if not ns.LayoutStudio then return nil, "unavailable" end
+		return ns.LayoutStudio[name](c.key, ...)
+	end
+end
 function METHODS.RegisterSurface(c, spec)
 	if c.surfaceRegistered then return false, "registered" end
 	local ok, why = SurfaceCall("RegisterAPISurface", c.surfaceOwner, spec)
@@ -2243,6 +2266,7 @@ local function SightingsComplete()
 	return true
 end
 local FEATURES = {
+	["ui.layout-studio"] = function() return Has("LayoutStudio", "PreviewLayout") end,
 	wanted = function() return Has("Wanted", "Targets") end,
 	rankings = function() return true end,
 	["rankings.slayers"] = function() return Has("Wanted", "Rankings") end,

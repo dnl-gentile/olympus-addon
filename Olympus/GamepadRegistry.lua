@@ -57,11 +57,14 @@ local ADDON, ns = ...
 -- gamepad pass (tests/gamepad.lua), with the gamepad UI on and across switches (AGENTS.md).
 
 -- The Forever client build the pins were last checked against (1.60.1).
-ns.GAMEPAD_CHECKED_BUILD = 70790
+ns.GAMEPAD_CHECKED_BUILD = 71309
 
 local APPROVED = "the author, 2026-10-04"
 
 ns.GAMEPAD = {
+	{ id = "layout-studio", kind = "layout", files = { "LayoutStudio.lua" },
+		guard = "gate", toPad = "park", toMouse = "on", safe = "off",
+		why = "Local presentation overrides for Olympus windows. Mouse mode restores committed layouts. Gamepad mode releases drafts and restores the original frame state." },
 	{ id = "innkeeper-gossip", kind = "frame-child", files = { "InnkeeperGossip.lua" },
 		guard = "gate", toPad = "reload", toMouse = "install", safe = "off",
 		why = "An opt-in Bones row and local dialogue inside a capability-checked unprotected NPC panel; mouse only. A switch restores geometry and hides the addon choices, but native font registration and ScrollBox calls retain taint until reload. Missing native capabilities retain the Olympus dialogue." },
@@ -203,6 +206,9 @@ ns.GAMEPAD = {
 	{ id = "lookups", kind = "reads", files = { "ArmyExport.lua", "ArenaMatch.lua", "ArenaParse.lua", "Borders.lua", "Channels.lua", "ChatWindow.lua", "Dialog.lua", "GuildFrame.lua", "Treasury.lua", "UI.lua", "Views.lua", "Who.lua", "Workshop.lua" },
 		guard = "own", toPad = "stays", toMouse = "nothing", safe = "keep",
 		why = "Looked up by name and only read: Olympus's own frames' parts, the game's fonts and strings, where the game's popups and main chat tab are (Olympus's own windows go under or point at them), whether the who windows are open, the client's icon lists. Chat item quality RGB is read for Olympus's text at either login and across both switches; nothing is written or left on the game's side." },
+	{ id = "council-bulletin", kind = "frame-helper", files = { "CouncilBulletin.lua" },
+		guard = "own", toPad = "stays", toMouse = "nothing", safe = "keep",
+		why = "Native art and buttons on an Olympus census child window. Both input styles keep the player's open or closed bulletin and the existing agenda actions." },
 	{ id = "own-templates", kind = "frame-helper", files = { "UI.lua" },
 		guard = "own", toPad = "stays", toMouse = "nothing", safe = "keep",
 		why = "The who list's column helper (WhoFrameColumn_SetWidth) sizing Olympus's own column headers, made from the game's template in the old guild window's look: nothing of the game's own frames." },

@@ -79,12 +79,56 @@ end
 
 -- Roster.lua (or 1.2.2's: `file`) loaded into a table of its own over the harness's ns, on w's
 -- clock; no event of the harness's reaches it.
-local function Load(file, w)
-	local c = setmetatable({ RegisterEvent = function() end, On = function() end }, { __index = ns })
+local function Load(file, w, hooks)
+	local c = setmetatable({ RegisterEvent = function() end,
+		On = function(event, callback) if hooks then hooks[event] = callback end end }, { __index = ns })
 	c.Now = function() return w.clock end
 	assert(loadfile(ROOT .. file))("Olympus", c)
 	return c
 end
+
+test("roster realm recovery: native identity immediately requests one fresh scan without another ticker", function()
+	local saved = { realm = ns.realm, group = ns.group, me = ns.me, faction = ns.faction, api = C_GuildInfo }
+	local ok, err = pcall(function()
+		ns.realm, ns.group, ns.me, ns.faction = "?", "?", "Native Tester", "Alliance"
+		World(Guild(4), function(w)
+			local hooks, timers, tickers, requests, reports = {}, {}, 0, 0, {}
+			local c = Load("Olympus/Roster.lua", w, hooks)
+			local API = assert(loadfile(ROOT .. "tests/fixtures/forever-api.lua"))()
+			assert(API.members["C_GuildInfo.GuildRoster"], "the request API exists in the extracted client")
+			C_GuildInfo = { GuildRoster = function() requests = requests + 1 end }
+			c.After = function(delay, label, callback) timers[#timers + 1] = { delay = delay, label = label, callback = callback } end
+			c.Every = function() tickers = tickers + 1 end
+			c.IsMember = function() return true end
+			c.LinkRealms = function() end
+			c.Members = { OnScan = function() end }
+			c.Data = { SetLocal = function(report) reports[#reports + 1] = report end }
+			c.Comm = { PeerCount = function() return 0 end, PeerVersions = function() return {} end,
+				Presence = function() return {} end, CAPABILITY = "a", MaybeBroadcast = function() end }
+			assert(c.Roster.Scan()); eq(c.Roster.group, "?")
+			hooks.LOGIN(); eq(tickers, 1)
+			w.clock = w.clock + 1
+			ns.realm, ns.group = "Recoveredrealm", "Recoveredgroup"
+			ns.me = ns.FullName("Native Tester")
+			eq(c.Roster.Fresh(), nil, "an old-group snapshot grants no native authority")
+			assert(hooks.REALM_IDENTITY_CHANGED, "late recovery must request native data without waiting for the minute ticker")
+			hooks.REALM_IDENTITY_CHANGED("?", "?")
+			eq(requests, 1); eq(tickers, 1)
+			local fallback
+			for _, timer in ipairs(timers) do if timer.label == "roster fallback" then fallback = timer end end
+			assert(fallback); eq(fallback.delay, 4, "reuse the existing bounded native fallback")
+			w.clock = w.clock + 4
+			fallback.callback()
+			eq(#reports, 1); eq(reports[1].guild, "Olympus II")
+			eq(c.Roster.RankOf("Native Tester-Recoveredrealm"), 1, "native rows use the recovered identity")
+			eq(c.Roster.group, "Recoveredgroup"); assert(c.Roster.Fresh(), "the actual completed scan restores native authority")
+			fallback.callback(); eq(#reports, 1, "another pending fallback cannot duplicate a completed scan")
+			eq(tickers, 1)
+		end)
+	end)
+	ns.realm, ns.group, ns.me, ns.faction, C_GuildInfo = saved.realm, saved.group, saved.me, saved.faction, saved.api
+	if not ok then error(err, 0) end
+end)
 
 -- The first difference between a and b (where, and both values), or nil: tables by their keys and
 -- values, recursively, whatever order pairs gives them in.

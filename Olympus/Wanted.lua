@@ -3075,7 +3075,7 @@ end
 function Sight.CrownHidden()
 	local K = ns.King
 	if type(K) ~= "table" or K.missing or type(K.IsKing) ~= "function" or type(K.SharingLocation) ~= "function" then
-		return ns.IsKingCharacter ~= nil and ns.me ~= nil and ns.IsKingCharacter(ns.me) == true
+		return ns.IsOwnKingCharacter ~= nil and ns.me ~= nil and ns.IsOwnKingCharacter() == true
 	end
 	local ok, king = pcall(K.IsKing)
 	if not ok then return true end

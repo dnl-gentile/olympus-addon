@@ -142,6 +142,19 @@ A missing local record still needs a valid verifier's copy. A member's claimed a
 old census total or a guild-start clock cannot create an approval, and an older approval cannot
 replace a retained revocation.
 
+On 1.6.5, ordinary cross-guild chat can wait for a native membership witness instead of losing
+the first lines during the lookup. The viewer's guild caretaker is asked first; an existing,
+authenticated day-to-day official is the fallback on a retry, in both guilds. Each acting witness
+must have a fresh complete native roster. The official fallback needs updated witness clients;
+older clients keep their caretaker-only route. This confirms membership only: it grants no officer
+chat rank, verification authority or new program role. Native proofs still expire after 90
+seconds and are invalidated by revocation, moderation, privacy or scope changes. At most three
+query rounds run within 180 seconds, with 24 identities and 64 deferred packets per identity;
+duplicate chat copies share a hold. No accepted native witness means no line is admitted.
+The membership counters in `/oly bug` distinguish waiting, replayed, expired and capacity-limited
+lookups. A later native realm identification rebuilds chat queues and elections without another
+login; packets belonging to the old scope are cancelled, and saved facts are preserved.
+
 ### Not in Olympus yet?
 First it asks the obvious question: *"<Your Guild>? Disband immediately. What are you
 doing?"* If you are in no guild, Olympus opens the **Join Olympus** page on your first login
@@ -606,6 +619,14 @@ another game language the tooltips leave them out, and a page's **?** says so fi
 live in `docs/answers.json`, and `luajit scripts/answers.lua` writes `Olympus/AnswerBank.lua`
 from it.
 
+### Council Bulletin
+
+The census opens a three-card Council Bulletin alongside the guild list when space allows. Its X closes it. The Council Bulletin link in the census reopens it, including as an overlay on narrow or docked windows.
+
+Calls to Arms and Musters appear under **Urgent Council Message**. Royal decrees and tabard inspections appear under **Council Edict**. A Royal decree beginning with `[Urgent] ` or `[News] ` goes to the corresponding card. Each card uses the existing decree lifetime and audience. The News card also lists upcoming entries from the shared Olympus agenda.
+
+**High Council Events** opens the week from the bulletin or the Decrees page. Members can view events and use their existing signup options. Authorized planners can schedule and cancel through the same army or guild agenda controls.
+
 ### Decrees
 | Decree | Who | What happens |
 |---|---|---|
@@ -738,8 +759,9 @@ WoW channel number to join). Each channel is exclusive to a rank:
   and a plain member of another guild is in no census, so gets none). Guild and officer chat show
   the office marks alone (the King's gold, a High Councillor's silver, a guild master's bronze and
   the verified Legate or department shields), never
-  the star. Everyone there is of your guild, and you know who they are. Never on Olympus's own
-  lines ([Olympus], [Captains], [Lords] and the Chat tab), which show the name in its colour alone.
+  the star. Everyone there is of your guild, and you know who they are. Olympus's native channel
+  lines ([Olympus], [Captains], [Lords]) keep the name in its colour alone; the addon's Chat tab
+  also shows the verified office marks from 1.6.5, as described below.
   Through the game's own name filter, so the name's link, right-click and /r stay the game's. On
   by default (`/oly chatmarks off` hides them), hidden with the gamepad UI, and a High
   Councillor's on the King's screen while the council's names are hidden. The 1.1.5 letter
@@ -870,9 +892,11 @@ bottom-to-top always gives the same tab order, and changing role or debug view n
   and **N new** at the bottom takes you down to them.
 - By each name, the name in its colour (the High Council's for a councillor, the writer's class
   for anyone else), the Treasurer's coin, **Steward** or **Hand** after the King's, and
-  **The Royal Dev** after the author's, on every line of his on the page. No mark
-  before a name since 1.1.5: Olympus's marks show in the game's own chat instead, where players
-  outside Olympus are ([Channels](#channels), `/oly chatmarks`). A click on a name whispers that
+  **The Royal Dev** after the author's, on every line of his on the page. From 1.6.5, the existing
+  verified office mark also appears before the name: the same dragon, Queen's head or office
+  shield as in native chat, with a councillor's chosen icon. A claimed guild or role grants no
+  mark, and ordinary members get no star. Cover names and council masking hide the relevant
+  marks; `/oly chatmarks off` and the gamepad UI hide these added marks too. A click on a name whispers that
   player, in Olympus's whisper window.
 - The gear can hide the adjacent guild label on this computer (shown by default), including in
   the Bones table panel. Tooltips and guild search keep the guild; message identity and
@@ -1914,7 +1938,17 @@ the Treasurer's realms, with the dues' button alone until that happens).
   parts he shows, as if it were the treasury's, until it updates. **The King, his Steward and
   the keepers should update to 1.1 first**; a 1.1 insider's Treasury tab names, in red, those
   heard lately still on 1.0.
-- **Dues (1.1)**: one fixed amount of gold a week that members send the Treasurer by trade or
+- **Dues and recorded payments**: on WoW: Forever, all mandatory tithes are cancelled,
+  including Olympus Prime. No current weekly payment button, unpaid-member filter,
+  dues-based removal, or new amount announcement is offered there. Voluntary native gold
+  trades and mail still enter the existing books and private receipt path. Historical amounts,
+  receipts, balances and contribution history are retained; paying changes no guild permission
+  or verification. The recorded-payments page links the existing private contribution history
+  for its authorized readers.
+
+  The following fixed-amount rules describe the retained accounting protocol and the legacy
+  controls on other supported clients, where the earlier dues behavior remains available.
+  **Legacy dues (1.1)**: one fixed amount of gold a week that members send the Treasurer by trade or
   mail, the same for everyone (1 gold until the King sets his; never a share of anyone's gold
   or loot). The King sets it on the dues page of the Treasury tab (his Steward too, in his name:
   dated, the newest wins, the King's on the same second); their addons repeat it, and only
@@ -1965,7 +1999,7 @@ the Treasurer's realms, with the dues' button alone until that happens).
     (the books keep each character's own weeks; the link is looked up each time a list is drawn).
     The table goes by the links the Treasurer's addon heard, a guild's page by the viewer's own
     addon: one that has not heard the link yet shows each character's own gold, as before.
-  - **Clearing a seat (a guild's Captains and Lord)**: on their own guild's list, one click
+  - **Legacy clients only, clearing a seat (a guild's Captains and Lord)**: on their own guild's list, one click
     filters the roster to whoever is under the amount this week (never someone the Treasurer's
     list can't tell yet: a list still coming, or cut). A click picks one name; under it,
     **Remove <name> from the guild** asks first, then makes the game's own removal of that one
@@ -1984,7 +2018,7 @@ the Treasurer's realms, with the dues' button alone until that happens).
     character last played. **Remove** shows only with the Treasurer's list of the last 10
     minutes, counted by the King's amount; with an older one, or one counted by another amount,
     it says so, and a removal confirmed anyway does nothing and asks again.
-  - **Send this week's dues**: a button on the Treasury tab, for every member on the
+  - **Legacy clients only, Send this week's dues**: a button on the Treasury tab, for every member on the
     Treasurer's realms (the tab is there for it even while the King shows the army nothing;
     a keeper has none: gold between keepers is a transfer). Its click fills in what the usual
     miss gets wrong, the person and the amount: with your mailbox open on its Send Mail tab, a
@@ -1997,6 +2031,16 @@ the Treasurer's realms, with the dues' button alone until that happens).
     Olympus depends on paying. With the gamepad interface it fills in nothing (the game's
     windows are its own there) and says what to send instead; where the game refuses the
     addon a trade's gold, it says so once and from then on tells you the amount to type.
+  - **Tithe cancellation and notifications (1.6.5)**: Forever's mandatory tithes are cancelled
+    for every guild, including Prime, independently of the voluntary-contributions rollout.
+    Its current payment and arrears controls, amount setting and amount broadcasts are disabled.
+    Authenticated older-client amount words remain readable as accounting metadata for receipts.
+    Automatic daily payment popups, mailbox/trade reminders and
+    private missed-week notices to payers or guild masters are paused, including notices sent
+    by an older client. Existing reminder preferences do not restart them; their inactive
+    controls are hidden. Voluntary native payments, native payment receipts and private books remain
+    available. An authentic change to a Federal Treasury correspondent's appointment still
+    updates that role through the guild master's ordinary list.
   - **Five-week contribution history**: the actual King and the pinned Treasurer, not a role
     preview or Steward, can open a separate private aggregate page from the dues list. It shows
     recorded guild members, counted payers, collected gold and gold per member for this week and

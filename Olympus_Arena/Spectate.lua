@@ -507,6 +507,7 @@ local function BuildWindow()
 	win.fight:SetWidth(300)
 	-- The halves, the seal between them and the bronze line down the middle.
 	win.halves = { A = Half(win, "A"), B = Half(win, "B") }
+	for side, half in pairs(win.halves) do Kit.BindLayoutChild(win, half, "side." .. side, "Spectator side " .. side) end
 	win.seal = Seal(win, 48)
 	win.seal:SetPoint("CENTER", win, "TOP", 0, -(HALF_Y + 26))
 	win.seal.text:SetText(L.ARENA_WATCH_VS)
@@ -602,6 +603,13 @@ local function BuildBar()
 	bar.close:SetPoint("RIGHT", bar, "RIGHT", -4, 0)
 	bar.close:SetScript("OnClick", function() Spectate.Hide() end)
 	bar:Hide()
+	if ns.LayoutStudio then
+		local id = "window.OlympusArenaWatchBar"
+		for side, half in pairs(bar.sides) do
+			ns.LayoutStudio.Bind(id .. ".side." .. side, half, { parentId = id, label = "Spectator side " .. side })
+		end
+		ns.LayoutStudio.Root(id, bar, "Compact spectator bar")
+	end
 	return bar
 end
 

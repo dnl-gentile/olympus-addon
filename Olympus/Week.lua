@@ -274,7 +274,7 @@ local function Cap(crown) return crown and Week.MAX_MINE or Week.MAX_HAND end
 function Week.MyCap()
 	local K = ns.King
 	local W = ns.Workshop
-	return Cap(K.Preview() or K.IsKing() or K.IsSteward() or (W and W.IsAuthorName and W.IsAuthorName(ns.me)))
+	return Cap(K.Preview() or K.IsKing() or K.IsSteward() or (W and W.IsAuthor and W.IsAuthor()))
 end
 
 -- An entry heard from its setter goes on the week if there is room: its setter's own cap, and
@@ -404,7 +404,7 @@ function Week.SetEntry(input, scope)
 	local W = ns.Workshop
 	local e = { id = K.NewId(), title = title, zone = "", at = now + seconds, by = ns.me, mine = true, preview = preview or nil,
 		setterGuild = GetGuildInfo("player"), guildOnly = scope == "guild" or nil,
-		crown = (K.IsKing() or K.IsSteward() or (W and W.IsAuthorName and W.IsAuthorName(ns.me))) and true or nil }
+		crown = (K.IsKing() or K.IsSteward() or (W and W.IsAuthor and W.IsAuthor())) and true or nil }
 	if not Keep(e) then ns.Print(L.WEEK_FULL:format(Week.MAX_KEPT)); return false end
 	lastSet = now
 	if preview then
