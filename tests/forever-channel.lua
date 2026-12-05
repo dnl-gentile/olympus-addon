@@ -101,6 +101,22 @@ test("channel native refusal: stop automatic joins after our blocked call, retai
 	end
 end)
 
+test("channel native refusal: only the exact native join function stops joins", function()
+	for _, event in ipairs({ "ADDON_ACTION_BLOCKED", "ADDON_ACTION_FORBIDDEN" }) do
+		WithClient({}, function(w)
+			w.indexes.OlympusNet = nil
+			w.Event(event, "Olympus", "SomethingJoinChannelByName()")
+			w.C.JoinChannel()
+			eq(#w.joined, 1, "a function that only contains the name is unrelated")
+			eq(w.C.GuardStats().joinRefused, false)
+			w.Event(event, "Olympus", "JoinChannelByName")
+			w.C.JoinChannel()
+			eq(#w.joined, 1, "the exact bare native function also stops joins")
+			eq(w.C.GuardStats().joinRefused, true)
+		end)
+	end
+end)
+
 -- Every language's lines as a game in it loads them (the TOC's locale files, as tests/locales-full.lua
 -- loads them), each language once: [code] = its L.
 local languages

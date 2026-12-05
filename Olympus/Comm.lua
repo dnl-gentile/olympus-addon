@@ -1819,7 +1819,7 @@ end
 -- the first refusal ends healing for the session: never a string of "blocked" warnings.
 function Comm.OnActionRefused(addon, func)
 	if addon ~= ADDON or type(func) ~= "string" then return end
-	if func:find("JoinChannelByName", 1, true) then
+	if func == "JoinChannelByName" or func == "JoinChannelByName()" then
 		if not joinRefused then ns.Log("channel joins off for this session: the game refused %s", func) end
 		joinRefused = true
 		return
