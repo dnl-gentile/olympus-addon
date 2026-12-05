@@ -38,12 +38,17 @@ local function Scan(w)
 		w:As(c, function() assert(c.ns.Roster.Scan()) end)
 	end
 end
-local function Setup()
+local function Setup(reminders)
 	local w = World.New({ clock = World.CLOCK - 4 * 604800, council = false, arenaFiles = {}, compliance = "shipped" })
 	local t, king = w:Role("treasurer"), w:Role("king")
 	local p, other = w:Role("fighterA", { guild = t.guild }), w:Role("fighterB", { guild = t.guild })
 	local mail = w:Role("treasurerMail", { guild = t.guild })
-	for _, c in ipairs(w.clients) do Load(w, c) end
+	for _, c in ipairs(w.clients) do
+		Load(w, c)
+		-- Existing tests keep exercising the retained authenticated legacy protocol.
+		-- Production-policy regressions pass false and retain the shipped silent default.
+		if reminders ~= false then c.ns.Dues.REMINDERS_ENABLED = true end
+	end
 	Scan(w)
 	w:As(t, function()
 		t.db.keeperShares = { [t.name:lower()] = true }
@@ -93,6 +98,72 @@ end
 local function NoErrors(w)
 	for _, c in ipairs(w.clients) do eq(#c.errors, 0, table.concat(c.errors, "; ")) end
 end
+
+for _, locale in ipairs({ "enUS", "ptBR" }) do
+	test("tithe notifications paused: Treasurer summary explains the pause without changing recorded weeks (" .. locale .. ")", function()
+		local w, t, _, p = Setup(false); local week = TwoMisses(w, t)
+		-- Each World owns its locale API; do not change the harness's host GetLocale.
+		t.globals.GetLocale = function() return locale end
+		w:As(t, function()
+			assert(loadfile(ROOT .. "Olympus/Locales/DuesGraceText.lua"))("Olympus", t.ns)
+			local saved = t.ns.rdb.duesGrace.weeks[week]
+			local before = t.ns.DuesGrace.Progress(p.name)
+			local lines = {}; t.ns.DuesGrace.SummaryLines(lines)
+			local hint = assert(lines[1], "Treasurer summary has its explanation").text
+			assert(hint:find(locale == "ptBR" and "Avisos automáticos ao jogador e ao Guild Master estão pausados."
+				or "Automatic player and Guild Master notices are paused.", 1, true), locale .. ": summary must describe the shipped pause")
+			assert(not hint:find(locale == "ptBR" and "gera um aviso privado" or "prompts a private notice", 1, true), locale .. ": no promise of automatic notices")
+			assert(hint:find(locale == "ptBR" and "Não registrado não significa não pago" or "Not recorded does not mean unpaid", 1, true), locale .. ": missing evidence is not a nonpayment verdict")
+			eq(lines[1].wrap, true)
+			eq(t.ns.rdb.duesGrace.weeks[week], saved, "reading the summary retains the recorded history")
+			eq(t.ns.DuesGrace.Progress(p.name).misses, before.misses)
+			eq(before.misses, 2, "the two covered missing weeks remain recorded")
+		end)
+		NoErrors(w)
+	end)
+end
+
+test("tithe notifications paused: covered unpaid weeks keep their private history without queueing payer or GM notices", function()
+	local w, t, king, p = Setup(false); local week = TwoMisses(w, t)
+	w:As(t, function()
+		eq(t.ns.DuesGrace.Progress(p.name).misses, 2, "the existing private evidence remains available")
+		local saved = t.ns.rdb.duesGrace.weeks[week]
+		eq(t.ns.DuesGrace.QueueNotices(week), false)
+		eq(t.ns.DuesGrace.Pump(), false)
+		eq(t.ns.rdb.duesGrace.weeks[week], saved, "silencing never deletes the observed history")
+	end)
+	w:Run(10)
+	eq(NoticeCount(w, p), 0); eq(NoticeCount(w, king), 0)
+	for _, sent in ipairs(w.sent) do eq(sent.msg:sub(1, 3) == "DG~", false, "no legacy automatic solicitation leaves the keeper") end
+	NoErrors(w)
+end)
+
+test("tithe notifications paused: valid old-client grace notices cannot print or spend a payer or GM notification", function()
+	local w, t, king, p = Setup(false); local week = Week(w, t) - 1
+	for _, spec in ipairs({ { p, 0 }, { king, 1 } }) do
+		local receiver, officer = spec[1], spec[2]
+		w:As(receiver, function()
+			receiver.ns.rdb.duesPayer = { [receiver.name] = { version = 1, reminderOff = false, weeks = {} } }
+			local wire = ("DG~1~N~%d~%s~%s~%d~10000~0~2"):format(week, receiver.guild, p.name, officer)
+			eq(receiver.ns.DuesGrace.Handle("WHISPER", t.name, wire), false)
+			eq(receiver.ns.rdb.duesGrace, nil, "incoming obsolete notice cannot create or mutate notification history")
+		end)
+		eq(NoticeCount(w, receiver), 0)
+	end
+	NoErrors(w)
+end)
+
+test("tithe notifications paused: a legacy grace batch already queued is refused at native dispatch after the pause", function()
+	local w, t, king, p = Setup(); TwoMisses(w, t)
+	w:As(t, function()
+		assert(t.ns.DuesGrace.Pump(), "the retained legacy path queued a real private batch")
+		t.ns.Dues.REMINDERS_ENABLED = false
+	end)
+	w:Run(10)
+	for _, sent in ipairs(w.sent) do eq(sent.msg:sub(1, 3) == "DG~", false, "dispatch rechecks the release policy") end
+	eq(NoticeCount(w, p), 0); eq(NoticeCount(w, king), 0)
+	NoErrors(w)
+end)
 
 test("Dues grace: native three-week paid, first missing tolerance, second notice and transport-completed payer before GM", function()
 	local w, t, king, p, other = Setup(); local first = Week(w, t) - 3
@@ -212,6 +283,7 @@ test("Dues grace: relog resumes an already completed payer phase only for the na
 	w:As(t, function() assert(t.ns.DuesGrace.Pump()) end); w:Run(10)
 	eq(NoticeCount(w, p), 1); eq(NoticeCount(w, king), 0)
 	w:Logout(t); w:Login(t); Load(w, t); Scan(w)
+	t.ns.Dues.REMINDERS_ENABLED = true -- this historical resume test explicitly retains legacy policy
 	w:As(t, function() t.ns.DuesGrace.Observe(); assert(t.ns.DuesGrace.Pump()) end); w:Run(10)
 	eq(NoticeCount(w, p), 1, "persisted transport-completed phase is not sent to the player twice")
 	eq(NoticeCount(w, king), 1)

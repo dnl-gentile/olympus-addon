@@ -1677,6 +1677,7 @@ local function DrawPanel(row, width) -- gp:board-panel
 	if not p then return 0 end
 	if not p.frame then p.frame = CreateFrame("Frame", nil, row) end
 	local f = p.frame
+	if ns.LayoutStudio then ns.LayoutStudio.Exclude(f) end
 	f:SetParent(row)
 	f:ClearAllPoints()
 	f:SetPoint("TOPLEFT", row, "TOPLEFT", 0, 0)

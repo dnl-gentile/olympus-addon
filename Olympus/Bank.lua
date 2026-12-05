@@ -1053,7 +1053,7 @@ local SisterViewer = DirectoryViewer
 function Bank.SeesSisters()
 	if ns.King.IsKing() or ns.King.IsSteward() or ns.King.IsHand() then return true end
 	if type(ns.me) ~= "string" then return false end
-	if ns.IsHighCouncillor(ns.me) then return true end
+	if ns.IsOwnHighCouncillor() then return true end
 	if ns.IsMember() and ns.IsTreasurer(ns.me, GetGuildInfo("player")) then return true end
 	return ns.Workshop ~= nil and ns.Workshop.IsAuthor ~= nil and ns.Workshop.IsAuthor() == true
 end

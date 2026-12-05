@@ -3,11 +3,13 @@ local M = {}
 ns.FederationMembership = M
 
 -- Membership witnesses travel only by direct addon whisper. A viewer asks its own
--- caretaker; only a caretaker who can see the viewer in the native roster may relay
--- that query to the subject guild's caretaker. The reply goes straight to the viewer.
-local FRESH, WAIT, RETRY = 90, 15, 8
-local PENDING_MAX, PROOF_MAX, CALLBACKS_MAX = 24, 128, 2
+-- caretaker first; its authenticated day-to-day official is a bounded fallback.
+-- Each acting witness must see the relevant person in a fresh native roster.
+-- This attests membership alone, never rank, a guild approval or officer powers.
+local FRESH, WAIT, RETRY, ROUND_WAIT, ROUNDS = 90, 180, 8, 45, 3
+local PENDING_MAX, PROOF_MAX, CALLBACKS_MAX = 24, 128, 64
 local scope, serial, pending, proofs, budget = nil, 0, {}, {}, {}
+local stats = { rounds = 0, queued = 0, expired = 0, full = 0, replayed = 0 }
 
 local function Same(a, b)
 	return type(a) == "string" and type(b) == "string" and ns.Fold(a) == ns.Fold(b)
@@ -59,13 +61,29 @@ local function RequestKey(name, guild)
 	return ns.Fold(name) .. "~" .. ns.Fold(guild)
 end
 
+local function Witness(p, name, guild, now)
+	local role = p.Role(name, guild, now)
+	return role == "caretaker" or role == "official"
+end
+
+local function Holders(p, guild, now)
+	local caretaker, official = p.Roleholders(guild)
+	if not Exact(caretaker) or p.Role(caretaker, guild, now) ~= "caretaker" then caretaker = nil end
+	if not Exact(official) or p.Role(official, guild, now) ~= "official" then official = nil end
+	return caretaker, official
+end
+
 -- A guild-less caller can reuse a live attestation from a prior exact-guild action.
 function M.Guild(name)
 	local p, now = Context()
 	if not p or not Exact(name) then return nil end
-	local row = proofs[ns.Fold(name)]
-	if row and now < row.untilAt and p.Role(row.peer, row.guild, now) == "caretaker"
-		and not Moderated(name, row.guild) then return row.guild end
+	local key = ns.Fold(name)
+	local row = proofs[key]
+	if row then
+		if now < row.untilAt and p.IsEnrolled(row.guild, now) and Witness(p, row.peer, row.guild, now)
+			and not Moderated(name, row.guild) then return row.guild end
+		proofs[key] = nil
+	end
 end
 
 function M.Allowed(name, guild)
@@ -88,77 +106,106 @@ local function Budget(now, name)
 end
 
 local function Forward(p, now, rev, own, current, requester, guild, name, nonce)
-	if p.Role(ns.me, own, now) ~= "caretaker" or not p.IsEnrolled(guild, now) or Same(own, guild)
+	if not Witness(p, ns.me, own, now) or not p.IsEnrolled(guild, now) or Same(own, guild)
 		or not NativeStamp(requester, own, now) or Moderated(requester, own) or Moderated(name, guild)
 		or not Budget(now, requester) then return false end
-	local other = p.Roleholders(guild)
+	local caretaker, official = Holders(p, guild, now)
+	-- The fourth nonce component is a retry hint, not authority. Old clients keep
+	-- treating it as opaque and use their existing caretaker route.
+	local round = tonumber(nonce:match("^%x+%-%x+%-%x+%-(%x+)$") or "1", 16)
+	local other = round >= 2 and official or caretaker
+	other = other or caretaker or official
 	if not other then return false end
 	local word = table.concat({ "FM", "V", rev, nonce, requester, name }, "~")
-	return ns.Comm.Whisper(other, word, nil, false, false, nil, { guard = function()
+	return ns.Comm.Whisper(other, word, nil, true, false, nil, { guard = function()
 		local policy, time, _, _, key = Context()
-		return key == current and time - now < WAIT and policy.Role(ns.me, own, time) == "caretaker"
-			and policy.Role(other, guild, time) == "caretaker" and NativeStamp(requester, own, time) ~= nil
+		return key == current and time - now < WAIT and Witness(policy, ns.me, own, time)
+			and policy.IsEnrolled(guild, time) and Witness(policy, other, guild, time) and NativeStamp(requester, own, time) ~= nil
 			and not Moderated(requester, own) and not Moderated(name, guild)
 	end })
 end
 
--- One live nonce per observed exact identity/guild. Two in-memory callbacks let a
--- legitimate first packet survive the lookup; they are discarded after the deadline.
-function M.Request(name, guild, callback)
+-- Retain a bounded set of packets while up to three queries find a live witness.
+-- A failed local admission retries without losing those packets. The absolute
+-- lookup deadline is separate from the unchanged native proof lifetime.
+local function Attempt(key, request)
+	local p, now, revision, own, current = Context()
+	if not p or current ~= request.scope or pending[key] ~= request or now >= request.untilAt then return end
+	if request.rounds >= ROUNDS or Moderated(request.name, request.guild) then return end
+	local caretaker, official = Holders(p, own, now)
+	local peer, other = Holders(p, request.guild, now)
+	local round = request.rounds + 1
+	local first = round >= 2 and official or caretaker
+	first = first or caretaker or official
+	local sent = false
+	if first and (peer or other) then
+		local nonce = request.baseNonce .. "-" .. ("%x"):format(round)
+		request.nonces[nonce] = true
+		request.peers = { [ns.Fold(peer or other)] = true }
+		if other then request.peers[ns.Fold(other)] = true end
+		if Same(ns.me, first) then
+			sent = Forward(p, now, revision, own, current, ns.me, request.guild, request.name, nonce)
+		else
+			local word = table.concat({ "FM", "Q", revision, nonce, request.guild, request.name }, "~")
+			sent = ns.Comm.Whisper(first, word, nil, true, false, nil, { guard = function()
+				local policy, time, _, _, s = Context()
+				return s == current and pending[key] == request and time < request.untilAt
+					and policy.IsEnrolled(request.guild, time) and not Moderated(request.name, request.guild) and Witness(policy, first, own, time)
+				end })
+		end
+		if sent then request.rounds = round; stats.rounds = stats.rounds + 1 end
+	end
+	ns.After(sent and ROUND_WAIT or RETRY, "membership witness retry", function() Attempt(key, request) end)
+end
+
+function M.Request(name, guild, callback, callbackKey)
 	local p, now, revision, own, current = Context()
 	if not p or not Exact(name) or type(guild) ~= "string" or ns.IsSecret(guild)
 		or Same(own, guild) or not p.IsEnrolled(guild, now) or Moderated(name, guild) then return false end
 	local key = RequestKey(name, guild)
-	local first, peer = p.Roleholders(own), p.Roleholders(guild)
-	if not first or not peer then return false end
 	local found = pending[key]
 	if found and found.untilAt > now then
-		if type(callback) == "function" and #found.callbacks < CALLBACKS_MAX then
+		if type(callback) == "function" and not (callbackKey and found.callbackKeys[callbackKey]) then
+			if #found.callbacks >= CALLBACKS_MAX then stats.full = stats.full + 1; return false end
 			found.callbacks[#found.callbacks + 1] = callback
+			if callbackKey then found.callbackKeys[callbackKey] = true end
 		end
 		return true
 	end
-	if Prune(pending, now) >= PENDING_MAX then return false end
+	if Prune(pending, now) >= PENDING_MAX then stats.full = stats.full + 1; return false end
 	serial = serial % 65535 + 1
 	local nonce = ("%x-%x-%x"):format(now, math.random(1, 1073741823), serial)
-	local request = { untilAt = now + WAIT, peer = peer, name = name, guild = guild, nonce = nonce,
+	local request = { untilAt = now + WAIT, name = name, guild = guild, baseNonce = nonce,
+		scope = current, rounds = 0, nonces = {}, peers = {}, callbackKeys = {},
 		callbacks = type(callback) == "function" and { callback } or {} }
+	if callbackKey then request.callbackKeys[callbackKey] = true end
 	pending[key] = request
+	stats.queued = stats.queued + 1
 	ns.After(WAIT, "membership witness expiry", function()
-		if pending[key] == request then pending[key] = nil end
+		if pending[key] == request then
+			pending[key] = nil
+			stats.expired = stats.expired + 1
+			if ns.Log then ns.Log("membership witness expired: %d deferred actions", #request.callbacks) end
+		end
 	end)
-	local sent
-	if Same(ns.me, first) then
-		sent = Forward(p, now, revision, own, current, ns.me, guild, name, nonce)
-	else
-		local word = table.concat({ "FM", "Q", revision, nonce, guild, name }, "~")
-		sent = ns.Comm.Whisper(first, word, nil, false, false, nil, { guard = function()
-			local policy, time, _, _, s = Context()
-			return s == current and pending[key] == request and time < request.untilAt and not Moderated(name, guild)
-				and policy.Role(first, own, time) == "caretaker" and policy.Role(peer, guild, time) == "caretaker"
-		end })
-	end
-	if not sent then
-		request.callbacks = {}
-		request.untilAt = now + RETRY
-		return false
-	end
+	Attempt(key, request)
 	return true
 end
 
 local function SendWitness(p, now, rev, own, current, sender, nonce, viewer, name)
-	if not Exact(viewer) or p.Role(ns.me, own, now) ~= "caretaker" or Moderated(name, own) then return false end
+	if not Exact(viewer) or not Witness(p, ns.me, own, now) or Moderated(name, own) then return false end
 	local origin
-	for guild, caretaker in pairs(p.Caretakers()) do
-		if Same(caretaker, sender) and not Same(guild, own) then origin = guild; break end
+	for guild in pairs(p.Caretakers()) do
+		local caretaker, official = Holders(p, guild, now)
+		if (Same(caretaker, sender) or Same(official, sender)) and not Same(guild, own) then origin = guild; break end
 	end
 	local at = origin and not Moderated(viewer, origin) and NativeStamp(name, own, now)
 	if not at or not Budget(now, sender) then return false end
 	local word = table.concat({ "FM", "P", rev, nonce, at, name }, "~")
-	return ns.Comm.Whisper(viewer, word, nil, false, false, nil, { guard = function()
+	return ns.Comm.Whisper(viewer, word, nil, true, false, nil, { guard = function()
 		local policy, time, _, _, key = Context()
 		return key == current and time - now < WAIT and time - at <= FRESH
-			and policy.Role(ns.me, own, time) == "caretaker" and policy.Role(sender, origin, time) == "caretaker"
+			and Witness(policy, ns.me, own, time) and Witness(policy, sender, origin, time)
 			and NativeStamp(name, own, time) ~= nil and not Moderated(name, own) and not Moderated(viewer, origin)
 	end })
 end
@@ -167,13 +214,16 @@ local function ReceiveWitness(p, now, sender, nonce, at, name)
 	at = tonumber(at)
 	if not at or at > now or now - at >= FRESH then return false end
 	for key, request in pairs(pending) do
-		if request.untilAt > now and request.nonce == nonce and Same(sender, request.peer) and Same(name, request.name)
-			and p.Role(sender, request.guild, now) == "caretaker" and not Moderated(name, request.guild) then
+		if request.untilAt > now and request.nonces[nonce] and request.peers[ns.Fold(sender)] and Same(name, request.name)
+			and p.IsEnrolled(request.guild, now) and Witness(p, sender, request.guild, now) and not Moderated(name, request.guild) then
 			pending[key] = nil
 			local heldKey = ns.Fold(name)
 			if not proofs[heldKey] and Prune(proofs, now) >= PROOF_MAX then return false end
 			proofs[heldKey] = { guild = request.guild, peer = sender, untilAt = at + FRESH }
-			for _, callback in ipairs(request.callbacks) do ns.SafeCall("federation membership replay", callback, request.guild) end
+			for _, callback in ipairs(request.callbacks) do
+				stats.replayed = stats.replayed + 1
+				ns.SafeCall("federation membership replay", callback, request.guild)
+			end
 			return true
 		end
 	end
@@ -194,12 +244,20 @@ end
 
 ns.Comm.Handle("FM", M.Receive)
 
+function M.Stats()
+	local out = { waiting = 0, held = 0 }
+	for key, value in pairs(stats) do out[key] = value end
+	for _, request in pairs(pending) do out.waiting, out.held = out.waiting + 1, out.held + #request.callbacks end
+	return out
+end
+
 
 local function Forget()
 	scope, pending, proofs, budget = nil, {}, {}, {}
 end
 
 ns.On("VERIFY_CHANGED", Forget)
+ns.On("REALM_IDENTITY_CHANGED", Forget)
 ns.On("QUIET_PRESENCE_CHANGED", function(on) if on then Forget() end end)
 ns.On("ACCORD_CHANGED", function(accepted) if not accepted then Forget() end end)
 ns.RegisterEvent("PLAYER_GUILD_UPDATE", function(unit) if not unit or unit == "player" then Forget() end end)

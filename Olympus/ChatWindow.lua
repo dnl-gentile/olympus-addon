@@ -157,6 +157,9 @@ ChatWindow.era, ChatWindow.eraAt, ChatWindow.ERA_MAX = 0, -math.huge, DATA_GAP
 ChatWindow.views = setmetatable({}, { __mode = "k" })   -- history entry -> what it shows (ViewOf)
 ChatWindow.offMemo = setmetatable({}, { __mode = "k" }) -- history entry -> its writer hidden by a word (this era)
 ChatWindow.logicalOf = {}                                 -- room id -> ChatRooms.Info's (this era), false for none
+function ChatWindow.MarksEnabled()
+	return not (ns.db and ns.db.chatMarks == false) and not ns.GamepadUI()
+end
 function ChatWindow.Wipe(t)
 	for k in pairs(t) do t[k] = nil end
 	return t
@@ -164,6 +167,7 @@ end
 function ChatWindow.NewEra()
 	ChatWindow.era = ChatWindow.era + 1
 	ChatWindow.eraAt = GetTime and GetTime() or 0
+	ChatWindow.marksEnabled = ChatWindow.MarksEnabled()
 	ChatWindow.Wipe(ChatWindow.offMemo)
 	ChatWindow.Wipe(ChatWindow.logicalOf)
 	if ChatWindow.nameOf then ChatWindow.Wipe(ChatWindow.nameOf); ChatWindow.Wipe(ChatWindow.tellOf) end
@@ -187,7 +191,11 @@ end
 -- The era a redraw draws in: a new one when ERA_MAX went by (or the clock went back).
 function ChatWindow.Era()
 	local now = GetTime and GetTime() or 0
-	if now - ChatWindow.eraAt >= ChatWindow.ERA_MAX or now < ChatWindow.eraAt then ChatWindow.NewEra() end
+	local marksChanged = ChatWindow.marksEnabled ~= ChatWindow.MarksEnabled()
+	if marksChanged or now - ChatWindow.eraAt >= ChatWindow.ERA_MAX or now < ChatWindow.eraAt then
+		ChatWindow.NewEra()
+		if marksChanged then dirty = true end -- a preference or input-mode switch repaints existing headers
+	end
 	return ChatWindow.era
 end
 
@@ -601,10 +609,18 @@ local function BackInView(was)
 end
 
 ---------------------------------------------------------------------------
--- A name's header: the name, a tag, the guild. No mark before the name since 1.1.5 (the author's
--- call: Olympus's marks are where players outside Olympus are, the game's own chat,
--- Borders.ChatName). The Treasurer's coin stays, and other rooms keep the High Council colour.
+-- A name's header: the existing verified office mark, the name, a tag and the guild. 1.6.5
+-- (Max's request): reuse the native chat's identity and art, never a role supplied by the line.
+-- Ordinary members get no star here; the Treasurer's coin and existing name colours stay.
 ---------------------------------------------------------------------------
+
+function ChatWindow.SenderMark(who)
+	if not ChatWindow.MarksEnabled() then return "" end
+	local B = ns.Borders
+	if type(B) ~= "table" or type(B.ChatName) ~= "function" then return "" end
+	local ok, text, _, drawn = pcall(B.ChatName, who)
+	return ok and type(text) == "string" and drawn ~= "member" and text or ""
+end
 
 -- Guild chat distinguishes speakers by identity. Interpolate between light colours that
 -- stay readable on the dark bubbles, with no history-dependent assignment or saved settings.
@@ -631,7 +647,8 @@ local function NameText(e, nativeGuild)
 	-- A moderator's cover name (Cover.lua): that name, and none of the colours or tags below.
 	local covered = ns.IsCovered(who)
 	local name = ns.Codec.Plain(ns.CoverSwap(ns.DisplayName(e.sender)) or "?")
-	local lead = not covered and ns.Channels.RoleBadge and ns.Channels.RoleBadge(who) or ""
+	local lead = not covered and (ChatWindow.SenderMark(who)
+		.. (ns.Channels.RoleBadge and ns.Channels.RoleBadge(who) or "")) or ""
 	if nativeGuild then
 		local colour = not covered and ChatWindow.GuildSenderColour(who)
 		if colour then name = "|c" .. colour .. name .. "|r" end
@@ -4441,7 +4458,17 @@ function ChatWindow.Open(want)
 		return nil
 	end
 	if C.MyLevel() == 0 then
-		ns.Print(ns.MembersOnlyText())
+		if ns.IsMember() then
+			local UI = ns.UI
+			local why = rawget(L, "CHAT_ACCESS_UNAVAILABLE") or L.RESTART_NEEDED
+			if UI and type(UI.ChatAccess) == "function" then
+				local _, detail = UI.ChatAccess()
+				why = detail or why
+			end
+			ns.Print(why)
+		else
+			ns.Print(ns.MembersOnlyText())
+		end
 		return nil
 	end
 	local d = want ~= nil and C.TIERS[want] or nil

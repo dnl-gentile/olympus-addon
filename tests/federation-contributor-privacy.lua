@@ -110,6 +110,9 @@ end)
 
 test("federation contributions daily dues: only live Prime, once per day, without fabricating arrears", function()
 	World(function(Set, Guild, Move)
+		-- This historical protocol test explicitly enables the retained reminder path.
+		-- The following regression checks the shipped policy without an override.
+		Set(D, "REMINDERS_ENABLED", true)
 		local modal = {}
 		Set(ns, "me", FIRST)
 		Set(T, "IsKeeper", function() return false end)
@@ -124,6 +127,27 @@ test("federation contributions daily dues: only live Prime, once per day, withou
 		eq(D.DailyReminder(), false)
 		Move(AT + 86400)
 		eq(D.DailyReminder(), true)
+	end)
+end)
+
+test("tithe notifications paused: Prime daily reminder stays silent despite an old enabled preference and later days", function()
+	World(function(Set, Guild, Move)
+		local modal, printed = {}, {}
+		Set(ns, "me", FIRST)
+		Set(T, "IsKeeper", function() return false end)
+		Set(ns, "ShowDialog", function(id, description) modal[#modal + 1] = { id, description }; return {} end)
+		Set(ns, "Print", function(text) printed[#printed + 1] = text end)
+		Guild(PRIME)
+		ns.rdb.duesPayer = { [FIRST] = { version = 1, reminderOff = false, weeks = {} } }
+		local saved = ns.rdb.duesPayer[FIRST]
+		eq(D.Pays(), true, "an eligible live Prime payer")
+		eq(D.PayerStatus(), "unknown", "no receipt suppresses the old solicitation path")
+		eq(D.DailyReminder(), false)
+		eq(saved.reminderDay, nil, "silencing never consumes or rewrites the user's reminder history")
+		Move(AT + 86400)
+		eq(D.DailyReminder(), false)
+		eq(#modal, 0); eq(#printed, 0)
+		eq(ns.rdb.duesPayer[FIRST], saved, "keeps the original payer data")
 	end)
 end)
 

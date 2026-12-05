@@ -189,7 +189,7 @@ function Decree.Scope(kind)
 	if not CROWN_ONLY[kind] then
 		-- (1.2.3, the author's yes) The High Council (the signed list) and the King's Hands (his
 		-- list or a Steward's) call the whole army to arms and muster it, as the Crown does.
-		if ns.IsMember() and ns.IsHighCouncillor(ns.me) == true then return "army", "council" end
+		if ns.IsMember() and ns.IsOwnHighCouncillor() == true then return "army", "council" end
 		local K = ns.King
 		if ns.IsMember() and K ~= nil and type(K.IsHandName) == "function" and K.IsHandName(ns.me) == true then return "army", "hand" end
 		if ns.IsMember() and GuildHeraldry(ns.me, GetGuildInfo("player")) then return "guild", "heraldry" end
@@ -198,7 +198,7 @@ function Decree.Scope(kind)
 		return "guild", "officer"
 	end
 	if not ns.IsMember() then return nil end
-	if ns.IsHighCouncillor(ns.me) == true then return "army", "council" end
+	if ns.IsOwnHighCouncillor() == true then return "army", "council" end
 	if ns.IsKingGuild(GetGuildInfo("player")) and ns.IsCrown() then return "army", "crown" end
 	-- (Guild verification, Verify.lua: an overdue guild's master decrees as an officer until verified.)
 	if ns.Roster.MyRank() == 0 and not (ns.MasterHeld and ns.MasterHeld(GetGuildInfo("player"))) then return "guild", "lord" end
@@ -248,7 +248,7 @@ function Decree.Send(kind, text)
 		nil, { owner = Decree, guard = function()
 			return ns.IsMember() and Decree.Scope(kind) == scope and (not own or GetGuildInfo("player") == guild)
 		end })
-	local d = { kind = kind, scope = own, mapID = mapID, x = x, y = y, guild = guild, rank = rank, text = text or "", sender = ns.DisplayName(ns.me), t = now }
+	local d = { kind = kind, scope = own, mapID = mapID, x = x, y = y, guild = guild, rank = rank, text = text or "", issuer = ns.me, sender = ns.DisplayName(ns.me), t = now }
 	-- 1.1 (#12): our own decree never comes back to us: in our log as we send it.
 	ns.Chronicle.Add("decree", ns.me, Label(d) .. " " .. ns.Zones.NameForKey("m" .. mapID), { words = text })
 	Show(d, true)
@@ -300,7 +300,7 @@ end
 function Decree.Preview(kind)
 	local mapID, x, y = Where()
 	if not mapID then return end
-	Show({ kind = kind, scope = Decree.Scope(kind) == "guild" and "guild" or nil, mapID = mapID, x = x, y = y,
+	Show({ kind = kind, preview = true, scope = Decree.Scope(kind) == "guild" and "guild" or nil, mapID = mapID, x = x, y = y,
 		guild = GetGuildInfo("player") or "Olympus", rank = 0, text = L.DECREE_PREVIEW_TEXT, sender = ns.DisplayName(ns.me), t = ns.Now() }, true)
 end
 
@@ -448,7 +448,7 @@ ns.Comm.Handle("D1", function(dist, sender, text)
 		ns.Log("decree from %s shown without its text: not sent with the logged API", sender)
 		d.text = ""
 	end
-	d.sender, d.t = ns.DisplayName(sender), now
+	d.issuer, d.sender, d.t = sender, ns.DisplayName(sender), now
 	-- 1.1 (#31): its words hidden when the player's block terms hit them (Filter.lua).
 	local F = ns.Filter
 	if d.text ~= "" and F and not F.missing and F.Hides(d.text) then d.hidden = true end

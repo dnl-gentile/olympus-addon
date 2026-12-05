@@ -980,6 +980,7 @@ function Views.DrawGraph(r, graph, width)
 end
 
 function Views.Render(content, lines, layout)
+	local studio = ns.LayoutStudio
 	local width = content:GetWidth()
 	local hd = content.style == "hd"
 	local rowH = hd and ROW_H_HD or ROW_H
@@ -988,6 +989,18 @@ function Views.Render(content, lines, layout)
 	for i, line in ipairs(lines) do
 		y = y - (line.spaceBefore or 0)
 		local r = Row(content, i)
+		if studio and content.layoutStudioId then
+			local id = content.layoutStudioId .. ".row." .. i
+			if r.layoutStudioId ~= id then
+				studio.Bind(id, r, { parentId = content.layoutStudioId, label = "Row slot " .. i })
+				studio.Bind(id .. ".left", r.left, { parentId = id, label = "Left text" })
+				studio.Bind(id .. ".right", r.right, { parentId = id, label = "Right text" })
+				for c, cell in ipairs(r.cols) do
+					studio.Bind(id .. ".column." .. c, cell, { parentId = id, label = "Column " .. c })
+				end
+				r.layoutStudioId = id
+			end
+		end
 		r.line = line
 		r.top = -y -- how far down the list the row starts (UI.lua keeps the list's place)
 		r:ClearAllPoints()
@@ -1000,6 +1013,9 @@ function Views.Render(content, lines, layout)
 			for c = 1, #r.cols do r.cols[c]:Hide() end
 			if not r.primary then
 				r.primary = CreateFrame("Button", nil, r, "UIPanelButtonTemplate")
+				if studio and r.layoutStudioId then
+					studio.Bind(r.layoutStudioId .. ".primary", r.primary, { parentId = r.layoutStudioId, label = "Primary action" })
+				end
 				r.primary:SetPoint("CENTER")
 				r.primary:SetScript("OnClick", function()
 					if r.line and r.line.onClick then ns.SafeCall("primary action", r.line.onClick) end
@@ -1122,6 +1138,21 @@ function Views.Render(content, lines, layout)
 	PlaceInput(content, inputRow)
 	content.lineCount = #lines
 	content:SetHeight(-y + 8)
+end
+
+-- Always release the layout boundary, including a malformed row or a failed native
+-- setter. The caller keeps handling the original rendering error as before.
+do
+	local Render = Views.Render
+	function Views.Render(content, lines, layout)
+		local studio, id = ns.LayoutStudio, content.layoutStudioRootId
+		if not studio or not id then return Render(content, lines, layout) end
+		studio.BeforeLayout(id)
+		local ok, result = pcall(Render, content, lines, layout)
+		studio.AfterLayout(id)
+		if not ok then error(result, 0) end
+		return result
+	end
 end
 
 -- 1.2.4: how tall Render makes `lines` in a list `width` wide (hd: the HD look's rows), its room

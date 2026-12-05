@@ -19,7 +19,7 @@ local TAG = "Selftester#57319"
 -- the run's frames a queue the test pumps, ns.Print kept, InCombatLockdown as w.combat says.
 local function Scene(fn, opts)
 	opts = opts or {}
-	local saved = { tb = rawget(ns.Arena, "TestBuild"), author = ns.Workshop.IsAuthorName, after = S.After, clock = S.Clock, now = S.Now,
+	local saved = { tb = rawget(ns.Arena, "TestBuild"), ownAuthor = ns.Workshop.IsAuthor, author = ns.Workshop.IsAuthorName, after = S.After, clock = S.Clock, now = S.Now,
 		print = ns.Print, combat = rawget(_G, "InCombatLockdown"), report = ns.db.selftest, trace = S.trace, pages = ns.RealmPages,
 		bn = rawget(_G, "BNGetInfo"), bnc = rawget(_G, "BNConnected"), waiting = ns.Consent.Waiting, notice = ns.Consent.NoticeDue }
 	local w = { printed = {}, queue = {}, combat = false }
@@ -29,6 +29,7 @@ local function Scene(fn, opts)
 			return { n = 930, base = ns.VERSION, built = 1800000000, expires = 1800000000 + 86400, commit = "abc1234", lane = "group" }
 		end)
 		ns.Workshop.IsAuthorName = function(name) return opts.author ~= false and name == ns.me end
+		ns.Workshop.IsAuthor = function() return ns.Workshop.IsAuthorName(ns.me) end
 		ns.Print = function(m) w.printed[#w.printed + 1] = tostring(m) end
 		S.After = function(_, f) w.queue[#w.queue + 1] = f end
 		InCombatLockdown = function() return w.combat == true end
@@ -63,6 +64,7 @@ local function Scene(fn, opts)
 	if S.Running() then pcall(S.Abort, "stop") end
 	if w.cleanup then pcall(w.cleanup) end
 	rawset(ns.Arena, "TestBuild", saved.tb)
+	ns.Workshop.IsAuthor = saved.ownAuthor
 	ns.Workshop.IsAuthorName, S.After, S.Clock, S.Now, ns.Print = saved.author, saved.after, saved.clock, saved.now, saved.print
 	InCombatLockdown, ns.db.selftest, S.trace, ns.RealmPages = saved.combat, saved.report, saved.trace, saved.pages
 	BNGetInfo, BNConnected = saved.bn, saved.bnc

@@ -9,6 +9,17 @@ local Msg, MASTER, OURS, THEIRS, BORDER_KING = h.Msg, h.MASTER, h.OURS, h.THEIRS
 local N = ns.Nominees
 local SHIELD = "Interface\\AddOns\\Olympus\\media\\pauldrons\\"
 
+test("rp scope consumers: the native own portrait gets the author frame without promoting a namesake", function()
+	WithBorders(function(w)
+		w.ns.Workshop = { IsAuthor = function() return true end, IsAuthorName = function() return false end }
+		w.internal("LOGIN")
+		eq(w.shown("player"), "silver")
+		w.target(BorderUnit("Tester", "Wanderers", "Member", 3, { guid = "Player-6928-OTHER" }))
+		eq(w.shown("target"), nil, "another native player cannot borrow the local author's frame")
+		eq(w.B.IsDevName("Tester-Realm"), false, "name-only peer lookup remains strict")
+	end)
+end)
+
 local function GuildParts(w)
 	local out = {}
 	for _, s in ipairs(w.sent) do if s.dist == "GUILD" and s.msg:find("^NM~") then out[#out + 1] = s.msg end end

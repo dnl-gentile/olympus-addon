@@ -29,7 +29,7 @@ end
 function History.IsTreasurer()
 	return D.Available() and T.TreasurerPin(ns.me) == 1 and ns.IsTreasurer(ns.me, GetGuildInfo("player")) == true
 end
-function History.IsKing() return D.Available() and ns.King.IsKing() and ns.IsKingCharacter(ns.me) end
+function History.IsKing() return D.Available() and ns.King.IsKing() and ns.IsOwnKingCharacter() end
 function History.Sees() return History.IsTreasurer() or History.IsKing() end
 local function KingPeer(name)
 	if not ns.IsKingCharacter(name) then return false end

@@ -148,6 +148,9 @@ end)
 
 test("Dues roster checkpoints: two covered unconfirmed foreign weeks send payer before the current native GM, never a public channel", function()
 	local w, t, _, gm, p = Setup(); local week = w:As(t, function() return t.ns.Dues.Week() end)
+	-- Exercise the retained legacy notice protocol explicitly. Production remains paused;
+	-- current signatures, boundary evidence and payer-before-GM assertions stay unchanged.
+	for _, c in ipairs(w.clients) do c.ns.Dues.REMINDERS_ENABLED = true end
 	Enable(w, gm); Observe(w, t, gm); Send(w, gm)
 	Close(w, t, gm, week); Close(w, t, gm, week + 1)
 	w:As(t, function()

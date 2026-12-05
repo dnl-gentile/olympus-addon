@@ -1330,7 +1330,7 @@ local function OnFlow(r)
 	if not out and (r.kind == "trade" or r.kind == "mailTaken") then Debts.Landed(r.partner, copper, How(r)) end
 	-- The fee receiver took a fee mail (a named receiver; the Treasurer's characters get theirs
 	-- from the treasury's own record, TREASURY_FEE).
-	if r.kind == "mailTaken" and kind == "fee" and ref and not ns.IsTreasurerCharacter(ns.me) then
+	if r.kind == "mailTaken" and kind == "fee" and ref and not ns.IsOwnTreasurerCharacter() then
 		local R = ns.ArenaRoles
 		if R and R.IsFeeReceiver(ns.me) then Debts.FeeReceipt(r.partner, copper, ref, test and "T" or "L") end
 		return
@@ -1397,7 +1397,7 @@ function Debts.WatchPayments()
 		end
 	end
 	local R = ns.ArenaRoles
-	if R and R.IsFeeReceiver(ns.me) and not ns.IsTreasurerCharacter(ns.me) then
+	if R and R.IsFeeReceiver(ns.me) and not ns.IsOwnTreasurerCharacter() then
 		Money.Expect("fee receiver", { dir = "in", subjectPrefix = "Arena fee" })
 	else
 		Money.Forget("fee receiver")
@@ -1406,7 +1406,7 @@ end
 ns.On("ARENA_CHANGED", function()
 	local R = ns.ArenaRoles
 	local Money = ns.ArenaMoney
-	local want = R and R.IsFeeReceiver(ns.me) and not ns.IsTreasurerCharacter(ns.me)
+	local want = R and R.IsFeeReceiver(ns.me) and not ns.IsOwnTreasurerCharacter()
 	if (want and not Money.Expects("fee receiver")) or (not want and Money.Expects("fee receiver")) then Debts.WatchPayments() end
 end)
 
@@ -1516,7 +1516,7 @@ ns.On("LOGIN", function()
 	end
 	-- The fee receiver's own watch (a named receiver without a treasury).
 	local R = ns.ArenaRoles
-	if R and R.IsFeeReceiver(ns.me) and not ns.IsTreasurerCharacter(ns.me) then Debts.WatchPayments() end
+	if R and R.IsFeeReceiver(ns.me) and not ns.IsOwnTreasurerCharacter() then Debts.WatchPayments() end
 end)
 
 ---------------------------------------------------------------------------

@@ -98,16 +98,24 @@ end
 -- first to found a guild of that name is nobody's King.
 -- (1.4.3, launch night: the signed King's character is the King whatever his rank or guild; on
 -- the live realms he holds a council rank in another Olympus guild and leads none named Olympus.)
+local function OwnKingCharacter()
+	if ns.realm == "?" then return ns.IsOwnKingCharacter and ns.IsOwnKingCharacter() end
+	return ns.IsKingCharacter(ns.me)
+end
+local function OwnCouncillor()
+	if ns.realm == "?" then return ns.IsOwnHighCouncillor and ns.IsOwnHighCouncillor() end
+	return ns.IsHighCouncillor(ns.me)
+end
 local function SignedLaunchKing()
 	return ns.splitNames == true and ns.LaunchListHeld ~= nil and ns.LaunchListHeld() and ns.KingCharacter() ~= nil
 end
 function King.IsKing()
 	if not ns.IsMember() then return false end
-	if SignedLaunchKing() then return ns.IsKingCharacter(ns.me) end
+	if SignedLaunchKing() then return OwnKingCharacter() end
 	local guild, _, rank = GetGuildInfo("player")
 	if not (ns.IsKingGuild(guild) and rank == 0) then return false end
 	-- (1.5.5: ns.KingUnpinned, never on Forever's live realms, whose main guild's master is no King.)
-	return ns.KingUnpinned() or ns.IsKingCharacter(ns.me)
+	return ns.KingUnpinned() or OwnKingCharacter()
 end
 
 -- The author's test build (Dev.lua, never published) shows the tab without the powers:
@@ -137,7 +145,7 @@ function King.ThroneShown()
 	-- view is the King's through King.Preview.)
 	local V = ns.ViewAs
 	if type(V) == "table" and type(V.Is) == "function" and V.Is("councillor") then return true end
-	return King.Visible() or (ns.IsMember() == true and ns.IsHighCouncillor(ns.me) == true)
+	return King.Visible() or (ns.IsMember() == true and OwnCouncillor() == true)
 end
 function King.GuildShown()
 	local N = ns.Nominees
@@ -1814,7 +1822,7 @@ function King.Build(s)
 	local detail = steward and L.THRONE_YOU_ARE_STEWARD:format(ns.KingName(ns.KingCharacter()))
 		or King.IsHand() and L.THRONE_YOU_ARE_HAND:format(ns.KingName(handsKing or ns.KingCharacter()))
 		or (King.IsKing() or King.Preview()) and L.THRONE_YOU_ARE_KING
-		or (ns.IsHighCouncillor(ns.me) == true or ns.ViewAs and ns.ViewAs.Is and ns.ViewAs.Is("councillor")) and L.THRONE_YOU_ARE_COUNCILLOR
+		or (OwnCouncillor() == true or ns.ViewAs and ns.ViewAs.Is and ns.ViewAs.Is("councillor")) and L.THRONE_YOU_ARE_COUNCILLOR
 		or L.THRONE_NOT_YOURS
 	return lines, L.TAB_THRONE, detail
 end

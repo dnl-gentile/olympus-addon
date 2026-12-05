@@ -1,0 +1,536 @@
+-- Run the real Core event handlers in a fresh namespace. Readiness and native chat
+-- fields follow the client APIs/events listed in fixtures/forever-api.lua; no addon
+-- message or invented native-id map participates in these recovery scenarios.
+local host, test, eq, ROOT = ...
+local API = assert(loadfile(ROOT .. "tests/fixtures/forever-api.lua"))()
+
+local function Client(saved)
+	local state = { first = "Lida", second = "Fenn", guid = "Player-8999-00000001", realm = "", profileRealm = "",
+		events = {}, timers = {}, errors = {}, printed = {}, now = 1796300000 }
+	local frames, env = {}, {}
+	setmetatable(env, { __index = _G })
+	env._G, env.WOW_PROJECT_ID, env.OlympusDB = env, 18, saved or {}
+	env.GetRealmName, env.GetNormalizedRealmName = function() return state.realm end, function() return state.realm end
+	env.GetBuildInfo = function() return "1.60.1", "71139", "", 16001 end
+	env.GetRealmID, env.GetNativeRealmID = function() return 0 end, function() return 0 end
+	env.UnitGUID = function(unit) if unit == "player" then return state.guid end end
+	env.UnitFullName = function(unit) if unit == "player" then return state.first, state.second end end
+	env.GetPlayerInfoByGUID = function(guid)
+		assert(API.globals.GetPlayerInfoByGUID, "native GUID lookup exists in the extracted client")
+		if guid == state.guid then return "Warrior", "WARRIOR", "Human", "Human", 2, state.profileName or "Lida Fenn", state.profileRealm end
+	end
+	env.UnitFactionGroup = function() return state.faction or "Alliance" end
+	env.IsInGuild = function() return true end
+	env.GetGuildInfo = function() return "Olympus Ember", "Member", 3 end
+	env.SlashCmdList, env.StaticPopupDialogs = {}, {}
+	env.CreateFrame = function()
+		local f = { events = {}, scripts = {} }
+		function f:RegisterEvent(event)
+			assert(API.events[event], "native event exists in the extracted client: " .. event)
+			self.events[event] = true
+		end
+		function f:SetScript(kind, fn) self.scripts[kind] = fn end
+		frames[#frames + 1] = f
+		return f
+	end
+	local ns = { L = host.L }
+	local load = assert(loadfile(ROOT .. "Olympus/Core.lua"))
+	setfenv(load, env)("Olympus", ns)
+	assert(loadfile(ROOT .. "Olympus/RealmIdentityData.lua"))("Olympus", ns)
+	ns.Now = function() return state.now end
+	ns.CaptureError = function(where, err) state.errors[#state.errors + 1] = where .. ": " .. tostring(err) end
+	ns.Print = function(text) state.printed[#state.printed + 1] = text end
+	ns.Log = function() end
+	ns.After = function(seconds, where, fn) state.timers[#state.timers + 1] = { seconds = seconds, where = where, fn = fn } end
+	ns.Every = function() end
+	local fire = ns.Fire
+	ns.Fire = function(event, ...)
+		state.events[#state.events + 1] = { event, ... }
+		return fire(event, ...)
+	end
+	function state:Emit(event, ...)
+		for _, f in ipairs(frames) do if f.events[event] then f.scripts.OnEvent(f, event, ...) end end
+		eq(#self.errors, 0, self.errors[1])
+	end
+	function state:Count(event)
+		local n = 0
+		for _, e in ipairs(self.events) do if e[1] == event then n = n + 1 end end
+		return n
+	end
+	function state:Chat(sender, guid, text, event)
+		self:Emit(event or "CHAT_MSG_GUILD", text or "hello", sender, "", "", "", "", 0, 0, "", 0, 0, guid)
+	end
+	function state:Retry()
+		for i, t in ipairs(self.timers) do
+			if t.where == "native realm identity" then table.remove(self.timers, i); t.fn(); return true end
+		end
+		return false
+	end
+	state.ns, state.env = ns, env
+	return state
+end
+
+local REALM = "CAMWOWEU1Realm9PvP" -- invented realm; no shipped mapping is added
+
+test("realm recovery startup: fresh clients name missing files and warn once without repeating login", function()
+	for _, scope in ipairs({ "known", "unknown" }) do
+		local c, logged = Client(), {}
+		if scope == "known" then c.profileRealm = REALM end
+		c.ns.Log = function(fmt, ...) logged[#logged + 1] = fmt:format(...) end
+		c:Emit("ADDON_LOADED", "Olympus")
+		c:Emit("PLAYER_LOGIN")
+		eq(c.ns.Letters.missing, true); eq(c.ns.ChatWindow.missing, true)
+		local function MissingNotices()
+			local n = 0
+			for _, line in ipairs(logged) do
+				if line:find("not loaded until the game restarts", 1, true) then
+					assert(line:find("Letters.lua", 1, true), scope .. ": the login names Letters.lua")
+					assert(line:find("ChatWindow.lua", 1, true), scope .. ": the login names ChatWindow.lua")
+					n = n + 1
+				end
+			end
+			return n
+		end
+		eq(MissingNotices(), 1, scope .. ": one fresh-login missing-file list")
+		eq(c.printed[1], host.L.RESTART_NEEDED, scope .. ": restart warning at login")
+		local printed = #c.printed
+		c:Emit("PLAYER_LOGIN")
+		eq(MissingNotices(), 1, scope .. ": a duplicate event does not repeat the warning")
+		eq(#c.printed, printed)
+		eq(c:Count("INIT"), 1); eq(c:Count("LOGIN"), 1, scope .. ": startup runs once")
+	end
+end)
+
+test("realm recovery native: an unknown GUID uses only a nonempty native own-player realm", function()
+	local c = Client()
+	c.profileRealm = REALM
+	c:Emit("ADDON_LOADED", "Olympus")
+	eq(c.ns.CurrentRealm(), REALM)
+	eq(c.ns.group, "ForeverPvP")
+	eq(c.ns.db.nativeRealmNames[8999], REALM)
+	c:Emit("PLAYER_LOGIN")
+	eq(c.ns.me, "Lida Fenn-" .. REALM)
+	eq(c:Count("INIT"), 1); eq(c:Count("LOGIN"), 1)
+	eq(c.ns.RealmIdentityReady(), true)
+end)
+
+test("realm recovery native: UnitFullName can supply an actual realm without treating a surname as one", function()
+	local c = Client()
+	c.first, c.second = "Lida Fenn", REALM
+	c:Emit("ADDON_LOADED", "Olympus")
+	eq(c.ns.realm, REALM)
+	c:Emit("PLAYER_LOGIN")
+	eq(c.ns.me, "Lida Fenn-" .. REALM)
+	local unknown = Client()
+	unknown:Emit("ADDON_LOADED", "Olympus")
+	eq(unknown.ns.realm, "?", "the native surname is not a realm")
+	unknown.profileName, unknown.profileRealm = "Another Player", REALM
+	eq(unknown.ns.CurrentRealm(), "?", "a mismatched native name supplies no own identity")
+end)
+
+test("realm recovery late: indefinite initial blank keeps UI lifecycle then recovers existing roles exactly once", function()
+	local council = { realm = "ForeverPvP", names = { ["lida fenn"] = "Lida Fenn" } }
+	local pvp, pve = { guilds = {}, council = council }, { guilds = {}, keep = true }
+	local unknown = { guilds = { old = { total = 50 } }, keep = true }
+	local inspect = { players = {} }
+	local c = Client({ configVersion = 3, blocked = { troll = true }, inspect = inspect,
+		realms = { ForeverPvP = pvp, ForeverPvE = pve, ["?"] = unknown } })
+	c:Emit("ADDON_LOADED", "Olympus")
+	c:Emit("PLAYER_LOGIN")
+	eq(c:Count("INIT"), 1, "read-only UI/Accord initialization is not withheld")
+	eq(c:Count("LOGIN"), 1, "native collectors can start while unknown")
+	eq(c.ns.RealmIdentityReady(), false)
+	eq(c.ns.rdb, unknown)
+	eq(c.ns.db.inspect, inspect, "no unknown-scope character migration")
+	for _ = 1, 3 do assert(c:Retry()); eq(c.ns.realm, "?") end
+	c.profileRealm = REALM
+	assert(c:Retry())
+	eq(c.ns.realm, REALM); eq(c.ns.group, "ForeverPvP")
+	eq(c.ns.me, "Lida Fenn-" .. REALM)
+	eq(c.ns.rdb, pvp); eq(c.ns.rdb.council, council)
+	eq(c.ns.IsHighCouncillor(c.ns.me), true, "the retained appointment is usable in the recovered family")
+	eq(c.ns.rdb.inspect, inspect)
+	eq(c.ns.db.blocked["troll-" .. REALM:lower()], true)
+	eq(c.ns.db.realms["?"], unknown); eq(unknown.keep, true)
+	eq(unknown.guilds.old.total, 50, "unknown reports are not relabeled as the known family")
+	eq(c.ns.db.realms.ForeverPvE, pve)
+	eq(c:Count("INIT"), 1); eq(c:Count("LOGIN"), 1)
+	eq(c:Count("REALM_IDENTITY_CHANGED"), 1); eq(c:Count("DATA_CHANGED"), 1)
+	for _, e in ipairs(c.events) do if e[1] == "REALM_IDENTITY_CHANGED" then eq(e[2], "?"); eq(e[3], "?") end end
+	c:Emit("GUILD_ROSTER_UPDATE"); c:Emit("PLAYER_ENTERING_WORLD"); c:Emit("PLAYER_LOGIN")
+	eq(c:Count("INIT"), 1); eq(c:Count("LOGIN"), 1); eq(c:Count("REALM_IDENTITY_CHANGED"), 1)
+	eq(c:Retry(), false, "no polling continues after recovery")
+end)
+
+test("realm recovery native chat: only our exact server-stamped GUID can identify an unknown realm", function()
+	local c = Client()
+	c:Emit("ADDON_LOADED", "Olympus"); c:Emit("PLAYER_LOGIN")
+	c:Chat("Other Player-" .. REALM, "Player-8999-00000002")
+	c:Chat("Lida Fenn-" .. REALM, "Player-8998-00000001")
+	c:Chat("Lida Fenn", c.guid, "claiming " .. REALM)
+	c:Emit("CHAT_MSG_ADDON", "OLYMPUS", "Lida Fenn-" .. REALM, "GUILD", "Other Player")
+	eq(c.ns.realm, "?"); eq(c.ns.db.nativeRealmNames, nil)
+	c:Chat("Lida Fenn-" .. REALM, c.guid)
+	eq(c.ns.realm, REALM); eq(c.ns.me, "Lida Fenn-" .. REALM)
+	eq(c:Count("INIT"), 1); eq(c:Count("LOGIN"), 1)
+	eq(c:Count("REALM_IDENTITY_CHANGED"), 1)
+end)
+
+test("realm recovery late: a native realm arriving after PLAYER_LOGIN changes scope without repeating lifecycle", function()
+	local c = Client()
+	c:Emit("ADDON_LOADED", "Olympus"); c:Emit("PLAYER_LOGIN")
+	local unknown = c.ns.rdb
+	eq(c.ns.realm, "?"); eq(c:Count("INIT"), 1); eq(c:Count("LOGIN"), 1)
+	c.realm = REALM -- the existing native realm API resolves after login
+	c:Emit("PLAYER_ENTERING_WORLD")
+	eq(c.ns.realm, REALM); eq(c.ns.group, "ForeverPvP")
+	eq(c.ns.db.realms["?"], unknown)
+	eq(c:Count("INIT"), 1); eq(c:Count("LOGIN"), 1); eq(c:Count("REALM_IDENTITY_CHANGED"), 1)
+end)
+
+test("realm recovery late: faction readiness selects the recovered faction's existing store", function()
+	local alliance, horde = { guilds = {} }, { guilds = {}, keep = true }
+	local c = Client({ realms = { ForeverPvP = alliance }, horde = { realms = { ForeverPvP = horde } } })
+	c:Emit("ADDON_LOADED", "Olympus"); c:Emit("PLAYER_LOGIN")
+	c.faction, c.realm = "Horde", REALM
+	c:Emit("UNIT_NAME_UPDATE", "player")
+	eq(c.ns.faction, "Horde"); eq(c.ns.rdb, horde)
+	eq(c.ns.db.realms.ForeverPvP, alliance); eq(c.ns.db.horde.realms.ForeverPvP, horde)
+	eq(c:Count("INIT"), 1); eq(c:Count("LOGIN"), 1)
+end)
+
+test("realm recovery native: secret/erroring lookup and conflicting native cache remain unknown", function()
+	local c = Client()
+	c.env.GetPlayerInfoByGUID = function() error("lookup unavailable") end
+	c:Emit("ADDON_LOADED", "Olympus"); c:Emit("PLAYER_LOGIN")
+	eq(c.ns.realm, "?")
+	c.env.GetPlayerInfoByGUID = function() return "Warrior", "WARRIOR", "Human", "Human", 2, "Lida Fenn", REALM end
+	c.env.issecretvalue = function(v) return v == REALM end
+	eq(c.ns.CurrentRealm(), "?")
+	c.env.issecretvalue = function() error("secret check unavailable") end
+	eq(c.ns.CurrentRealm(), "?")
+	c.env.issecretvalue = function() return false end
+	c.ns.db.nativeRealmNames = { [8999] = false }
+	eq(c.ns.CurrentRealm(), "?", "a conflicted native mapping cannot be repaired by a guess")
+end)
+
+test("realm recovery native: changed native realm and repeated character load keep family stores separate", function()
+	local c = Client()
+	c.profileRealm = REALM
+	c:Emit("ADDON_LOADED", "Olympus"); c:Emit("PLAYER_LOGIN")
+	local pvp, oldName = c.ns.rdb, c.ns.me
+	pvp.council = { realm = "ForeverPvP", names = { ["lida fenn"] = "Lida Fenn" } }
+	c.guid, c.profileRealm = "Player-8998-00000002", "CAMWOWEU1Realm8RP"
+	c:Emit("PLAYER_ENTERING_WORLD")
+	eq(c.ns.group, "ForeverRP"); assert(c.ns.rdb ~= pvp)
+	eq(c.ns.db.realms.ForeverPvP, pvp); eq(c.ns.IsHighCouncillor(oldName), false)
+	eq(c:Count("REALM_IDENTITY_CHANGED"), 1)
+	c:Emit("ADDON_LOADED", "Olympus"); c:Emit("PLAYER_LOGIN")
+	eq(c.ns.group, "ForeverRP"); eq(c:Count("INIT"), 2); eq(c:Count("LOGIN"), 2)
+	eq(c.ns.db.realms.ForeverPvP, pvp)
+end)
+
+
+test("realm recovery native channel: an own server-stamped channel echo recovers an unknown identity without repeating login", function()
+	local c = Client()
+	c:Emit("ADDON_LOADED", "Olympus"); c:Emit("PLAYER_LOGIN")
+	c:Chat("Lida Fenn-" .. REALM, c.guid, "ordinary channel text", "CHAT_MSG_CHANNEL")
+	eq(c.ns.realm, REALM); eq(c.ns.me, "Lida Fenn-" .. REALM)
+	eq(c.ns.db.nativeRealmNames[8999], REALM)
+	eq(c:Count("INIT"), 1); eq(c:Count("LOGIN"), 1)
+	eq(c:Count("REALM_IDENTITY_CHANGED"), 1)
+	c:Chat("Lida Fenn-" .. REALM, c.guid, "a repeated native echo", "CHAT_MSG_CHANNEL")
+	eq(c:Count("REALM_IDENTITY_CHANGED"), 1)
+end)
+
+test("realm recovery native channel: peer GUIDs, body claims and contradictory mappings supply no own realm", function()
+	local c = Client()
+	c:Emit("ADDON_LOADED", "Olympus"); c:Emit("PLAYER_LOGIN")
+	c:Chat("Other Player-" .. REALM, "Player-8999-00000002", "same native server id", "CHAT_MSG_CHANNEL")
+	c:Chat("Lida Fenn-" .. REALM, "Player-8998-00000001", "different native server id", "CHAT_MSG_CHANNEL")
+	c:Chat("Lida Fenn", c.guid, "claiming " .. REALM, "CHAT_MSG_CHANNEL")
+	eq(c.ns.realm, "?"); eq(c.ns.db.nativeRealmNames, nil)
+	eq(c:Count("REALM_IDENTITY_CHANGED"), 0)
+	c.ns.db.nativeRealmNames = { [8999] = false }
+	c:Chat("Lida Fenn-" .. REALM, c.guid, "native echo after a conflict", "CHAT_MSG_CHANNEL")
+	eq(c.ns.realm, "?"); eq(c.ns.db.nativeRealmNames[8999], false)
+	eq(c:Count("REALM_IDENTITY_CHANGED"), 0)
+end)
+
+test("realm recovery own scope: observed RP families open only their store and authorize only native self", function()
+	for _, row in ipairs({ { 6928, "RP", "RPPvP" }, { 6936, "RPPvP", "RP" } }) do
+		local family, other = "Forever" .. row[2], "Forever" .. row[3]
+		local pin = "Lida Fenn-CAMWOWUS1Realm10" .. row[2]
+		local text = "HT1~17~" .. family .. "~0~^author^Alliance^" .. pin
+		local current = { councilTitles = { at = 17, realm = family, depts = {}, blob = text .. "~ab" } }
+		local unknown, opposite = { keep = true }, { keep = true }
+		local c = Client({ realms = { [family] = current, [other] = opposite, ["?"] = unknown }, blocked = { troll = true } })
+		c.ns.Sign = { Verify = function(t, sig) return t == text and sig == "ab" end }
+		c.guid = "Player-" .. row[1] .. "-00000001"
+		c:Emit("ADDON_LOADED", "Olympus"); c:Emit("PLAYER_LOGIN")
+		eq(c.ns.group, family); eq(c.ns.rdb, current); eq(c.ns.realm, "?"); eq(c.ns.me, "Lida Fenn")
+		eq(c.ns.OwnForeverFamily(), family); eq(c.ns.RealmScopeReady(), true); eq(c.ns.RealmIdentityReady(), false)
+		eq(c.ns.InGroup("CAMWOWUS1Realm8" .. row[2]), true); eq(c.ns.InGroup("CAMWOWUS1Realm8" .. row[3]), false)
+		eq(c.ns.IsOwnAuthor(), true); eq(c.ns.IsAuthorName("Lida Fenn"), false)
+		eq(c.ns.IsAuthorName(pin), true); eq(c.ns.IsAuthorName("Lida Fenn-CAMWOWUS1Realm10" .. row[3]), false)
+		eq(c.ns.db.nativeRealmNames, nil); eq(c.ns.db.blocked.troll, true); eq(c.ns.db.realms["?"], unknown)
+		eq(c.ns.db.realms[other], opposite)
+		c.faction = "Horde"; eq(c.ns.IsOwnAuthor(), false)
+		c.env.UnitFactionGroup = function() return nil end; eq(c.ns.IsOwnAuthor(), false)
+		c.env.UnitFactionGroup = function() return "Alliance" end
+		c.first = "Another"; eq(c.ns.IsOwnAuthor(), false); c.first = "Lida"
+		current.councilTitles.blob = text .. "~ac"; eq(c.ns.IsOwnAuthor(), false)
+		current.councilTitles.blob = text .. "~ab"
+		c.env.issecretvalue = function(v) return v == c.guid end; eq(c.ns.IsOwnAuthor(), false)
+		c.env.issecretvalue = function() return false end
+		c.guid = "Player-8999-00000001"; eq(c.ns.IsOwnAuthor(), false)
+	end
+end)
+
+test("realm recovery own scope: late GUID then agreeing raw evidence rebound once per transition", function()
+	local c = Client()
+	c.guid = nil
+	c:Emit("ADDON_LOADED", "Olympus"); c:Emit("PLAYER_LOGIN")
+	local unknown = c.ns.rdb
+	c.guid = "Player-6928-00000001"; c:Emit("UNIT_NAME_UPDATE", "player")
+	eq(c.ns.group, "ForeverRP"); eq(c.ns.realm, "?"); eq(c:Count("REALM_IDENTITY_CHANGED"), 1)
+	local rp = c.ns.rdb
+	c:Emit("GUILD_ROSTER_UPDATE"); eq(c:Count("REALM_IDENTITY_CHANGED"), 1)
+	c:Chat("Other Player-CAMWOWEU1Realm3RP", "Player-6928-00000002"); eq(c.ns.realm, "?")
+	c:Chat("Lida Fenn-CAMWOWEU1Realm3RP", c.guid)
+	eq(c.ns.realm, "CAMWOWEU1Realm3RP"); eq(c.ns.rdb, rp); eq(c.ns.RealmIdentityReady(), true)
+	eq(c.ns.db.realms["?"], unknown); eq(c:Count("REALM_IDENTITY_CHANGED"), 2)
+	c:Emit("PLAYER_LOGIN"); eq(c:Count("LOGIN"), 1); eq(c:Count("INIT"), 1)
+end)
+
+test("realm recovery own scope: contradictory native cache or raw realm never selects either RP family", function()
+	for _, conflict in ipairs({ "raw", "cached", "disputed", "native-id", "native-lookup" }) do
+		local c = Client({ links = { ["?"] = "ForeverRP" } })
+		c.guid = "Player-6936-00000001"
+		if conflict == "cached" then c.env.OlympusDB.nativeRealmNames = { [6936] = "CAMWOWEU1Realm3RP" }
+		elseif conflict == "native-lookup" then
+			c.env.OlympusDB.nativeRealmNames = { [6936] = "CAMWOWEU1Realm3RPPvP" }
+			c.profileRealm = "CAMWOWEU1Realm3RP"
+		elseif conflict == "disputed" then c.env.OlympusDB.nativeRealmNames = { [6936] = false }
+		elseif conflict == "native-id" then c.env.GetNativeRealmID = function() return 6928 end
+		else c.realm = "CAMWOWEU1Realm3RP" end
+		c:Emit("ADDON_LOADED", "Olympus"); c:Emit("PLAYER_LOGIN")
+		eq(c.ns.realm, "?", conflict); eq(c.ns.group, "?", conflict); eq(c.ns.IsOwnAuthor(), false)
+	end
+end)
+
+test("realm recovery own scope: only a qualified own native roster row upgrades a known ruleset", function()
+	local c = Client()
+	c.guid = "Player-6936-00000001"
+	c:Emit("ADDON_LOADED", "Olympus"); c:Emit("PLAYER_LOGIN")
+	local raw, name, guid = "CAMWOWEU1Realm3RPPvP", "Lida Fenn", c.guid
+	c.env.GetNumGuildMembers = function() return 1 end
+	c.env.GetGuildRosterInfo = function() return name, nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil, guid end
+	c:Emit("GUILD_ROSTER_UPDATE"); eq(c.ns.realm, "?", "own bare roster row")
+	name, guid = "Lida Fenn-" .. raw, "Player-6936-00000002"
+	c:Emit("GUILD_ROSTER_UPDATE"); eq(c.ns.realm, "?", "another player on the same native server")
+	name, guid = "Other Player-" .. raw, c.guid
+	c:Emit("GUILD_ROSTER_UPDATE"); eq(c.ns.realm, "?", "inconsistent native character")
+	name = "Lida-Fenn-" .. raw
+	c.env.issecretvalue = function(v) return v == name end
+	c:Emit("GUILD_ROSTER_UPDATE"); eq(c.ns.realm, "?", "secret roster name")
+	c.env.issecretvalue = nil
+	c:Emit("GUILD_ROSTER_UPDATE"); eq(c.ns.realm, raw); eq(c.ns.db.nativeRealmNames[6936], raw)
+	eq(c:Count("REALM_IDENTITY_CHANGED"), 1); eq(c:Count("LOGIN"), 1)
+end)
+
+test("realm recovery own scope: Workshop and relay accept only the signed local author or qualified peer rules", function()
+	local c = Client()
+	c.guid = "Player-6928-00000001"
+	c:Emit("ADDON_LOADED", "Olympus"); c:Emit("PLAYER_LOGIN")
+	local ns = c.ns
+	ns.Comm = { Handle = function() end, RelayPieces = function() end }
+	ns.PlayerMenu = { Add = function() end }
+	setfenv(assert(loadfile(ROOT .. "Olympus/Workshop.lua")), c.env)("Olympus", ns)
+	setfenv(assert(loadfile(ROOT .. "Olympus/Relay.lua")), c.env)("Olympus", ns)
+	local pin = "Lida Fenn-CAMWOWEU1Realm3RP"
+	local text = "HT1~17~ForeverRP~0~^author^Alliance^" .. pin
+	ns.Sign = { Plausible = function(sig) return sig == "ab" end, Verify = function(t, sig) return t == text and sig == "ab" end }
+	eq(ns.Workshop.TakeTitles(text:gsub("ForeverRP", "ForeverRPPvP") .. "~ab"), false)
+	eq(ns.Workshop.TakeTitles(text .. "~ab"), true)
+	eq(ns.Workshop.IsAuthor(), true); eq(ns.Workshop.IsAuthorName(ns.me), false)
+	eq(ns.Relay.IsOwnRelay(), true); eq(ns.Relay.IsOwnSignedRelay(), true)
+	eq(ns.Relay.IsSignedRelay("Lida Fenn"), false); eq(ns.Relay.IsRelay("Lida Fenn"), false)
+	eq(ns.Relay.IsSignedRelay("Lida Fenn-CAMWOWEU1Realm3RPPvP"), false)
+	eq(ns.Relay.IsSignedRelay(pin), true)
+	eq(ns.IsAuthorName("Lida Fenn-CAMWOWUS1Realm8RP"), false, "foreign-region author homonym")
+	eq(ns.Relay.IsSignedRelay("Lida Fenn-CAMWOWUS1Realm8RP"), false)
+	eq(ns.Relay.Slash("rules on now 1.6.5"), true)
+	local rev = ns.rdb.relayRules.rev
+	local incoming = ns.Relay.EncodeRules({ rev = rev + 1, at = c.now, on = true, versions = { "1.6.5" } })
+	eq(ns.Relay.HandleRules("WHISPER", "Lida Fenn", incoming), false)
+	eq(ns.Relay.HandleRules("WHISPER", "Lida Fenn-CAMWOWEU1Realm3RPPvP", incoming), false)
+	eq(ns.rdb.relayRules.rev, rev)
+	eq(ns.Relay.HandleRules("WHISPER", pin, incoming), true); eq(ns.rdb.relayRules.rev, rev + 1)
+end)
+
+test("realm recovery own scope: verified council, king, treasury and quaestor keep their distinct local roles", function()
+	local c = Client()
+	c.guid = "Player-6936-00000001"
+	c:Emit("ADDON_LOADED", "Olympus"); c:Emit("PLAYER_LOGIN")
+	local ns = c.ns
+	ns.Comm = { Handle = function() end, RelayPieces = function() end }
+	ns.PlayerMenu = { Add = function() end }
+	setfenv(assert(loadfile(ROOT .. "Olympus/Workshop.lua")), c.env)("Olympus", ns)
+	setfenv(assert(loadfile(ROOT .. "Olympus/Relay.lua")), c.env)("Olympus", ns)
+	local realm = "-CAMWOWEU1Realm3RPPvP"
+	local text = "HT1~17~ForeverRPPvP~0~^king^Alliance^Crown Fenn" .. realm .. ";^treasurer^Alliance^Ledger Fenn"
+		.. realm .. ",Mail Fenn" .. realm .. ";^quaestor^Alliance^Tally Fenn" .. realm
+	local hs = "HS1~18~ForeverRPPvP~Rated Fenn"
+	ns.Sign = { Plausible = function(sig) return sig == "ab" end,
+		Verify = function(bytes, sig) return (bytes == text or bytes == hs) and sig == "ab" end }
+	eq(ns.Workshop.TakeTitles(text .. "~ab"), true)
+	eq(ns.Workshop.TakeCouncil(hs .. "~ab"), true)
+	for _, player in ipairs({ "Crown", "Ledger", "Mail", "Tally", "Rated", "Ordinary" }) do
+		c.first = player; ns.me = ns.PlayerName()
+		eq(ns.IsOwnAuthor(), false); eq(ns.IsOwnKingCharacter(), player == "Crown")
+		eq(ns.IsOwnTreasurerCharacter(), player == "Ledger" or player == "Mail")
+		eq(ns.IsOwnTreasurer(ns.KING_GUILD_FOREVER.Alliance), player == "Ledger")
+		eq(ns.IsOwnTreasurer("Another Guild"), false)
+		eq(ns.IsOwnTreasurerMail(), player == "Mail")
+		eq(ns.IsOwnQuaestor(), player == "Tally"); eq(ns.IsOwnHighCouncillor(), player == "Rated")
+		eq(ns.Relay.IsOwnRelay(), player ~= "Ordinary"); eq(ns.Relay.IsOwnSignedRelay(), player ~= "Ordinary")
+		eq(ns.IsKingCharacter(ns.me), false); eq(ns.IsHighCouncillor(ns.me), false)
+	end
+	c.first = "Rated"; ns.me = ns.PlayerName(); ns.rdb.council.blob = hs .. "~ac"
+	eq(ns.IsOwnHighCouncillor(), false); eq(ns.Relay.IsOwnRelay(), false)
+	ns.rdb.council.blob = hs .. "~ab"; c.faction = "Horde"
+	eq(ns.IsOwnHighCouncillor(), false)
+end)
+
+for _, role in ipairs({
+	{ "king", "IsKingCharacter", "IsOwnKingCharacter" },
+	{ "treasurer", "IsTreasurerCharacter", "IsOwnTreasurerCharacter" },
+	{ "quaestor", "IsQuaestorName", "IsOwnQuaestor" },
+	{ "queen", "IsQueenCharacter" },
+	{ "speedrunner", "IsSpeedrunnerName" },
+}) do
+	test("realm recovery own scope: qualified peer " .. role[1] .. " must match the signed region", function()
+		local c = Client()
+		c.guid = "Player-6936-00000001"
+		c:Emit("ADDON_LOADED", "Olympus"); c:Emit("PLAYER_LOGIN")
+		local ns, name, raw = c.ns, "Lida Fenn", "CAMWOWEU1Realm3RPPvP"
+		ns.Comm = { Handle = function() end }
+		ns.PlayerMenu = { Add = function() end }
+		setfenv(assert(loadfile(ROOT .. "Olympus/Workshop.lua")), c.env)("Olympus", ns)
+		local text = "HT1~17~ForeverRPPvP~0~^" .. role[1] .. "^Alliance^" .. name .. "-" .. raw
+		ns.Sign = { Plausible = function(sig) return sig == "ab" end,
+			Verify = function(bytes, sig) return bytes == text and sig == "ab" end }
+		eq(ns.Workshop.TakeTitles(text .. "~ab"), true)
+		local peer = ns[role[2]]
+		eq(peer(name .. "-CAMWOWEU2Realm8RPPvP"), true)
+		eq(peer(name .. "-CAMWOWUS1Realm3RPPvP"), false, "qualified peer from another region")
+		eq(peer(name .. "-CAMWOWEU1Realm3RP"), false)
+		eq(peer(name .. "-?"), false); eq(peer(name), false)
+		if role[3] then eq(ns[role[3]](), true, "own role from native login") end
+
+		c:Chat(name .. "-" .. raw, c.guid)
+		eq(ns.realm, raw)
+		eq(peer(name), true, "a known raw realm still qualifies a bare sender")
+	end)
+end
+
+test("realm recovery own scope: one rules timer tracks shipped titles and late native scope in TOC order", function()
+	for _, late in ipairs({ false, true }) do
+		local r = { rev = 2, on = true, at = 1796300000, versions = { "1.6.5" } }
+		local c = Client({ realms = { ForeverRP = { relayRules = r } } })
+		local ns, tick, asks, copies = c.ns, {}, 0, 0
+		if not late then c.guid = "Player-6928-00000001" end
+		ns.VERSION, ns.Codec = "1.6.5", host.Codec
+		ns.Comm = { Handle = function() end, RelayPieces = function() end, Whisper = function(_, text)
+			if text:match("^RU~1~Q~") then asks = asks + 1 elseif text:match("^RU~1~2~") then copies = copies + 1 end
+			return true
+		end }
+		ns.Every = function(_, label, fn) if label == "relay rules" then tick[#tick + 1] = fn end end
+		ns.PlayerMenu = { Add = function() end }
+		for _, module in ipairs({ "Relay", "Workshop" }) do
+			setfenv(assert(loadfile(ROOT .. "Olympus/" .. module .. ".lua")), c.env)("Olympus", ns)
+		end
+		local text = "HT1~20~ForeverRP~0~^author^Alliance^Lida Fenn-CAMWOWUS1Realm2RP,Other Author-CAMWOWUS1Realm3RP"
+		ns.Sign = { Plausible = function(sig) return sig == "ab" end, Verify = function(t, sig) return t == text and sig == "ab" end }
+		ns.SHIPPED_LISTS = { { nil, text .. "~ab" } }
+		c:Emit("ADDON_LOADED", "Olympus"); c:Emit("PLAYER_LOGIN")
+		eq(#tick, 1, "one recurring timer even when Relay's LOGIN happens before signed titles")
+		if late then
+			eq(asks, 0); eq(copies, 0)
+			c.guid = "Player-6928-00000001"; c:Emit("UNIT_NAME_UPDATE", "player")
+		end
+		eq(asks, 1); eq(copies, 1, "first scoped role immediately sends its held revision")
+		c:Emit("PLAYER_LOGIN"); c:Emit("GUILD_ROSTER_UPDATE")
+		eq(#tick, 1); eq(asks, 1); eq(copies, 1)
+		c.now = c.now + ns.Relay.RULES_EVERY; tick[1]()
+		eq(asks, 2); eq(copies, 2)
+		c.first, c.second = "Other", "Person"; ns.me = ns.PlayerName()
+		c.now = c.now + ns.Relay.RULES_EVERY; tick[1]()
+		eq(asks, 2); eq(copies, 2, "no rules privileges after local role is gone")
+	end
+end)
+
+test("realm recovery own census: native RP publication uses first-hand observations and preserves peer trust", function()
+	local rp, pvp = "ForeverRP", "ForeverRPPvP"
+	local text = "HT1~17~ForeverRP~0~^author^Alliance^Lida Fenn-CAMWOWUS1Realm10RP"
+	local c = Client({ realms = { [rp] = { councilTitles = { at = 17, realm = rp, depts = {}, blob = text .. "~ab" } } } })
+	local ns = c.ns
+	c.guid = "Player-6928-00000001"
+	ns.Sign = { Verify = function(bytes, sig) return bytes == text and sig == "ab" end }
+	c:Emit("ADDON_LOADED", "Olympus"); c:Emit("PLAYER_LOGIN")
+	ns.Codec, ns.Who = host.Codec, { Listen = function() end }
+	local payload, permit
+	ns.Comm = { loginAt = c.now - 5, Handle = function() end, SendChunked = function(word, _, _, _, opts)
+		payload, permit = word, opts.permit
+		return true
+	end }
+	ns.PlayerMenu = { Add = function() end }
+	setfenv(assert(loadfile(ROOT .. "Olympus/Workshop.lua")), c.env)("Olympus", ns)
+	c.env.GetServerTime = function() return c.now end
+	ns.AccordAccepted = function() return true end
+	setfenv(assert(loadfile(ROOT .. "Olympus/Data.lua")), c.env)("Olympus", ns)
+	local D = ns.Data
+	local mine = { guild = "Olympus Ember", total = 43, online = 7, zones = {} }
+	D.SetLocal(mine)
+	local foreign = { total = 82, online = 8, t = c.now, fh = true, from = "CAMWOWUS2Realm10RPPvP",
+		reporterFull = "Other Reader-CAMWOWUS2Realm10RPPvP" }
+	local forwarded = { total = 60, online = 4, t = c.now, from = "CAMWOWUS1Realm10RP" }
+	ns.rdb.guilds["Olympus Foreign"], ns.rdb.guilds["Olympus Forwarded"] = foreign, forwarded
+	eq(D.CaptureGlobalCensus(), 1, "only the native author's own roster is captured")
+	eq(D.CensusTrusted(ns.me), false, "a bare peer cannot borrow local authority")
+	eq(D.CensusTrusted("Lida Fenn-CAMWOWUS2Realm10RPPvP"), false)
+	local received = ("CX~2~S~%d~ForeverRPPvP~Alliance~Olympus Unproven,82,8,0,%d"):format(c.now, c.now)
+	D.ReceiveGroupDetails(ns.me, received)
+	D.ReceiveGroupDetails("Lida Fenn-CAMWOWUS2Realm10RPPvP", received)
+	eq(#D.GroupGuilds(pvp, "Alliance"), 0, "neither peer can publish a family capsule as this author")
+	ns.rdb.censusGlobal.retained = { name = "Olympus Retained", scope = rp, observed = c.now, total = 12, online = 1, avg10 = 20 }
+	eq(D.SendGlobalCensus(), true)
+	assert(payload:find("~ForeverRP~Alliance~Olympus Ember,43,7,", 1, true), payload)
+	for _, name in ipairs({ "Foreign", "Forwarded", "Retained" }) do eq(payload:find(name, 1, true), nil) end
+	eq(permit(nil, "census-global", "CHANNEL"), true)
+	local rows = { { name = mine.guild, g = mine, counted = true }, { name = "Olympus Foreign", g = foreign, counted = true },
+		{ name = "Olympus Forwarded", g = forwarded, counted = true } }
+	eq(D.CaptureGroupDetails({ guilds = rows }, c.now), true)
+	local capsule = ns.db.groupDetails["Alliance|" .. rp]
+	eq(capsule.rows["olympus ember"].total, 43); eq(capsule.rows["olympus foreign"], nil)
+	eq(capsule.rows["olympus forwarded"], nil)
+	local otherText = "HT1~18~ForeverRPPvP~0~^author^Alliance^Lida Fenn-CAMWOWUS2Realm10RPPvP"
+		.. ";^king^Alliance^Crown Fenn-CAMWOWUS2Realm10RPPvP"
+	local council = "HS1~18~ForeverRPPvP~Council Fenn"
+	ns.db.realms[pvp] = { councilTitles = { at = 18, realm = pvp, depts = {}, blob = otherText .. "~ab" } }
+	ns.db.realms[pvp].council = { at = 18, realm = pvp, names = {}, blob = council .. "~ab" }
+	ns.Sign.Verify = function(bytes, sig) return (bytes == otherText or bytes == council) and sig == "ab" end
+	c.guid = "Player-6936-00000001"; c:Emit("UNIT_NAME_UPDATE", "player")
+	eq(ns.group, pvp); eq(D.SayGroupDetails(), true)
+	assert(payload:find("~ForeverRP~Alliance~Olympus Ember,43,7,", 1, true), payload)
+	c.first = "Ordinary"; ns.me = ns.PlayerName()
+	eq(permit(nil, "census-group-details", "CHANNEL"), false, "role lost before the capsule leaves")
+	eq(D.SayGroupDetails(), false); eq(D.CaptureGlobalCensus(), 0)
+	for i, first in ipairs({ "Crown", "Council" }) do
+		c.first = first; ns.me = ns.PlayerName()
+		D.SetLocal({ guild = "Olympus Ember", total = 50 + i, online = 8, zones = {} })
+		eq(D.CaptureGlobalCensus(), 1, "signed " .. first .. " can publish the current roster")
+		eq(D.SayGroupDetails(), false, "the author's capsule stays private to its publisher")
+	end
+end)

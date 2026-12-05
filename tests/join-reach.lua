@@ -217,6 +217,7 @@ local function World(w, spec)
 			Acts = { Gates = function() return world.gates end },
 			Watch = {}, Moderation = {}, RecruitRanking = {},
 		}, { __index = ns })
+		mns.IsOwnKingCharacter = function() return mns.IsKingCharacter(mns.me) end
 		local ok, err = pcall(assert(loadfile(m.version == "1.5.9" and RECRUIT_159 or RECRUIT_NOW)), "Olympus", mns)
 		for name in pairs(StaticPopupDialogs) do StaticPopupDialogs[name] = dialogs[name] end
 		assert(ok, err)

@@ -17,6 +17,8 @@ local function Client(name)
 	n.RealmOf = function(s) return s:match("%-(.+)$") end; n.GroupOf = function(s) return s end
 	n.IsMember = function() return w.guild ~= nil end; n.IsFederation = function(g) return g == "Olympus II" or g == "Olympus III" end
 	n.IsKingCharacter = function(s) return s == "Crown-Realm" end; n.IsHighCouncillor = function(s) return w.council[s] == true end
+	n.IsOwnKingCharacter = function() return n.IsKingCharacter(n.me) end
+	n.IsOwnHighCouncillor = function() return n.IsHighCouncillor(n.me) end
 	n.KingRealm = function() return "Realm" end; n.IsKingGuild = function() return false end
 	n.King.Preview = function() return w.preview == true end; n.King.IsKing = function() return n.IsKingCharacter(n.me) end
 	n.Workshop.IsAuthor = function() return n.me == "Author-Realm" end; n.Workshop.Visible = function() return false end

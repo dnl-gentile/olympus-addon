@@ -101,7 +101,7 @@ Relay.PRESENT_FOR = 1800     -- a presentation is kept this long past its last w
 Relay.PRESENT_GAP = 60       -- a client presents itself to one relay once this long at most
 Relay.MAX_PRESENTED = 4000   -- characters a relay keeps a presentation for: every client that may whisper it, not only reporters
 Relay.MAX_REFUSED = 200      -- refusals a relay notes for /oly relay admitted
-Relay.PUBLISHED = { "1.4.0", "1.4.1", "1.4.3", "1.4.4", "1.4.5", "1.4.6", "1.5.0", "1.5.1", "1.5.2", "1.5.3", "1.5.4", "1.5.5", "1.5.6", "1.5.7", "1.5.8", "1.5.9", "1.6.0", "1.6.0.1", "1.6.1", "1.6.2", "1.6.3", "1.6.4", "1.6.4.1" }
+Relay.PUBLISHED = { "1.4.0", "1.4.1", "1.4.3", "1.4.4", "1.4.5", "1.4.6", "1.5.0", "1.5.1", "1.5.2", "1.5.3", "1.5.4", "1.5.5", "1.5.6", "1.5.7", "1.5.8", "1.5.9", "1.6.0", "1.6.0.1", "1.6.1", "1.6.2", "1.6.3", "1.6.4", "1.6.4.1", "1.6.5" }
 Relay.RULES_EVERY = 1800     -- a relay asks the others for the rules this often; the author's client hands them out this often
 Relay.MAX_RULE_VERSIONS = 40 -- versions one word of rules may name
 Relay.VERIFY_ASK_EVERY = 180 -- one recovery ask across the signed relays, never per reporter
@@ -288,6 +288,43 @@ function Relay.On()
 	return ns.splitNames == true and ns.rdb ~= nil and ns.rdb.relayOff ~= true
 end
 
+-- Only explicit native realm codes or the author's signed realm metadata name a
+-- region. A bare name, an unscoped family and an unclassified region stay unknown.
+function Relay.RegionOf(realm)
+	if type(realm) ~= "string" then return nil end
+	local code = realm:match("^CAMWOW(%u%u)%d+Realm%d+%a+$")
+	if code == "US" then return "NA" end
+	if code == "EU" then return "EU" end
+	local info = type(ns.RealmInfo) == "function" and ns.RealmInfo(realm)
+	local region = type(info) == "table" and info.region
+	if region == "NA" or region == "EU" then return region end
+end
+function Relay.ScopeRegion(scope)
+	if type(scope) ~= "string" then return nil end
+	local region
+	for realm in scope:gmatch("[^+]+") do
+		local nextRegion = Relay.RegionOf(realm)
+		if not nextRegion or (region and region ~= nextRegion) then return nil end
+		region = nextRegion
+	end
+	return region
+end
+function Relay.RegionAllows(name, sourceScope)
+	-- Other clients and an unresolved native identity keep their existing routes.
+	if not (ns.ForeverFamily and ns.ForeverFamily(ns.realm)) then return true end
+	local here = Relay.RegionOf(ns.realm)
+	local there = Relay.RegionOf(ns.RealmOf(name)) or Relay.ScopeRegion(sourceScope)
+	return not here or not there or here == there, here ~= nil and there == here
+end
+
+-- A known raw realm always identifies this client's family. With an unknown
+-- raw realm, require the native coarse family of the current store.
+function Relay.LocalFamily()
+	if ns.realm ~= "?" then return ns.ForeverFamily and ns.ForeverFamily(ns.realm) end
+	local own = ns.OwnForeverFamily and ns.OwnForeverFamily()
+	if own == ns.group then return own end
+end
+
 -- The relays' names, as whispers reach them: the plain "First Surname", sorted; ours left out
 -- unless asked for (IsRelay asks: our own client is a relay too).
 -- (1.5.4) The Horde apart: a Horde client names only relays that can be Horde characters, those
@@ -298,35 +335,45 @@ end
 -- confirmed in game). The council's list names no side (every councillor is Alliance), the code's Treasurer
 -- and the launch pins are Alliance characters: an Alliance client's names are as they were.
 -- (1.5.5) signedOnly: the Treasurer's pins only where the signed list names them (Relay.IsSignedRelay).
-function Relay.Names(withSelf, signedOnly)
-	local out, set = {}, {}
+-- foreign, when supplied, notes names excluded only by region, for a plain pinned override.
+function Relay.Names(withSelf, signedOnly, foreign)
+	local out, set, sameRegion = {}, {}, {}
+	foreign = foreign or {}
 	local mine = ns.ShortName(ns.me or ""):lower()
 	local horde = ns.faction == "Horde"
-	local function Add(n)
+	local function Add(n, sourceScope)
 		if type(n) ~= "string" or n == "" then return end
 		local short = ns.ShortName(n)
 		local key = short:lower()
+		local allowed, explicitLocal = Relay.RegionAllows(n, sourceScope)
+		if not allowed then foreign[key] = true return end
+		if explicitLocal then sameRegion[key] = true end
 		if key == "" or set[key] or (not withSelf and key == mine) then return end
 		if #out >= Relay.MAX_RELAYS then return end
 		set[key] = true
 		out[#out + 1] = short
 	end
+	local family = Relay.LocalFamily()
+	local coarse = ns.realm == "?" and family ~= nil
 	local c = ns.rdb and ns.rdb.council
+	if coarse and ns.ScopedCouncilNames then
+		local names = ns.ScopedCouncilNames()
+		c = names and { names = names, realm = ns.group }
+	end
 	if not horde and type(c) == "table" and type(c.names) == "table" then
 		local list = {}
 		for _, name in pairs(c.names) do list[#list + 1] = name end
 		table.sort(list)
-		for _, name in ipairs(list) do Add(name) end
+		for _, name in ipairs(list) do Add(name, c.realm) end
 	end
-	if horde then
-		if ns.AuthorCharactersOf then for _, n in ipairs((ns.AuthorCharactersOf("Horde"))) do Add(n) end end
+	if horde or coarse then
+		if ns.AuthorCharactersOf then for _, n in ipairs((ns.AuthorCharactersOf(ns.faction))) do Add(n) end end
 	elseif ns.AuthorCharacters then
 		for _, n in ipairs((ns.AuthorCharacters())) do Add(n) end
 	end
-	if ns.KingCharacter then Add(ns.KingCharacter()) end
+	if ns.KingCharacter then Add(ns.KingCharacter(), type(ns.KingRealm) == "function" and ns.KingRealm() or nil) end
 	-- (1.4.6) A client with no signed list yet (a guild nobody handed it to) must still find a
 	-- relay to get it from: the launch's author and King, by code, on their Forever family alone.
-	local family = ns.ForeverFamily and ns.ForeverFamily(ns.realm)
 	if family then
 		local pins = horde and Relay.LAUNCH_PINS_HORDE or Relay.LAUNCH_PINS
 		for _, p in ipairs(type(pins) == "table" and pins[family] or {}) do Add(p) end
@@ -337,14 +384,63 @@ function Relay.Names(withSelf, signedOnly)
 	end
 	-- (1.5.5) The Quaestors the signed list names for our side (ns.QuaestorPins), never by code.
 	if ns.QuaestorPins then for _, n in ipairs((ns.QuaestorPins(horde and "Horde" or "Alliance"))) do Add(n) end end
+	-- A bare bootstrap name cannot re-add an identity that a scoped source proves
+	-- foreign. A same-named relay explicitly present here still remains reachable.
+	for key in pairs(sameRegion) do foreign[key] = nil end
+	for i = #out, 1, -1 do if foreign[out[i]:lower()] then table.remove(out, i) end end
 	table.sort(out)
 	return out
 end
+-- Signed relay names are stored short. When our own sub-realm is unknown,
+-- only the server's qualified peer can establish which family owns that name.
+function Relay.PeerRealmAllowed(name)
+	local own = Relay.LocalFamily()
+	if not own then return true end
+	local realm = type(name) == "string" and ns.RealmOf(name)
+	if not realm then return ns.realm ~= "?" end
+	if ns.ForeverFamily(realm) ~= own then return false end
+	if ns.realm == "?" then
+		-- A qualified role pin also identifies its region. The same name on a
+		-- different region is not this signed relay.
+		local short, region = ns.ShortName(name):lower(), realm:match("^CAMWOW(%u%u)")
+		local pins = ns.SignedPins()
+		local matched = false
+		for _, kind in ipairs({ "author", "king", "treasurer", "quaestor" }) do
+			local list = pins and pins[kind] and pins[kind][ns.faction]
+			for _, pin in ipairs(list or {}) do
+				local pinRealm = ns.RealmOf(pin)
+				if ns.ShortName(pin):lower() == short and ns.ForeverFamily(pinRealm) == own then
+					if pinRealm:match("^CAMWOW(%u%u)") == region then return true end
+					matched = true
+				end
+			end
+		end
+		if matched then return false end
+	end
+	return true
+end
+
 function Relay.IsRelay(name)
+	if not Relay.PeerRealmAllowed(name) or not Relay.RegionAllows(name) then return false end
 	local key = ns.ShortName(name or ""):lower()
 	if key == "" then return false end
 	for _, n in ipairs(Relay.Names(true)) do if n:lower() == key then return true end end
 	return false
+end
+
+function Relay.OwnScopedRelay()
+	return ns.IsOwnAuthor() or ns.IsOwnKingCharacter() or ns.IsOwnTreasurerCharacter()
+		or ns.IsOwnQuaestor() or ns.IsOwnHighCouncillor()
+end
+
+function Relay.IsOwnRelay()
+	if ns.realm == "?" and Relay.LocalFamily() then return Relay.OwnScopedRelay() end
+	return Relay.IsRelay(ns.me)
+end
+
+function Relay.IsOwnSignedRelay()
+	if ns.realm == "?" and Relay.LocalFamily() then return Relay.OwnScopedRelay() end
+	return Relay.IsSignedRelay(ns.me)
 end
 
 local function Hash(text)
@@ -395,14 +491,17 @@ function Relay.Pick()
 		return name, sure
 	end
 	local mine = ns.ShortName(ns.me or "")
-	if Relay.IsRelay(ns.me) then return Picked(mine, true, "self") end
+	if Relay.IsOwnRelay() then return Picked(mine, true, "self") end
 	if F and F.Serving() then return Picked(mine, true, "provisional self") end
 	local seed = Lower(GetGuildInfo and GetGuildInfo("player") or ns.me or "") .. "#" .. tostring(math.floor(now / Relay.PICK_WINDOW))
 	local function From(pool) return pool[(Hash(seed) % #pool) + 1] end
 	local pin = Pinned()
-	if type(pin) == "string" and pin ~= "" then
-		local key = Lower(ns.ShortName(pin))
-		if (offline[key] or 0) <= now and Answered(key, now) then return Picked(ns.ShortName(pin), true, "pinned") end
+	if type(pin) == "string" and pin ~= "" and Relay.RegionAllows(pin) then
+		local key, foreign = Lower(ns.ShortName(pin)), {}
+		-- A rebalance may keep a plain name: apply the scope of its existing pin,
+		-- while preserving a route whose region no source establishes.
+		Relay.Names(true, false, foreign)
+		if not foreign[key] and (offline[key] or 0) <= now and Answered(key, now) then return Picked(ns.ShortName(pin), true, "pinned") end
 	end
 	local newer, signed, pins, live = {}, {}, {}, {}
 	for _, n in ipairs(Relay.Names(false)) do
@@ -705,7 +804,7 @@ end
 -- (1.5.4) The King's own crown, to every other relay not left out: one whisper each, once each
 -- KING_GAP at most, ahead of his queue's other words; the relay picked has it by the usual hop below.
 local function CrownToRelays(parts, pick)
-	if not (ns.me and ns.IsKingCharacter and ns.IsKingCharacter(ns.me)) then return end
+	if not (ns.me and (ns.realm == "?" and ns.IsOwnKingCharacter() or (ns.realm ~= "?" and ns.IsKingCharacter and ns.IsKingCharacter(ns.me)))) then return end
 	local now, mine, picked = Now(), Lower(ns.ShortName(ns.me)), Lower(pick)
 	for _, p in ipairs(parts) do
 		-- (His presence, T1~o every King.PRESENCE_EVERY, goes the same way, on its own gap slot: a
@@ -834,7 +933,7 @@ function Relay.Out(parts, logged, done, key, urgent, options, anyway, at, copied
 		-- reporter branch) or another relay's RM naming us as its client stamped us, are this line,
 		-- and were handed to the guild a second time, shown to us again under the other stamp.
 		for _, p in ipairs(parts) do
-			if ToGuild("L", ns.me, p) then Seen(ns.ShortName(ns.me), p) end
+			if ToGuild("L", ns.me, p, nil, options and options.guard) then Seen(ns.ShortName(ns.me), p) end
 		end
 	end
 	if not sure then
@@ -863,7 +962,7 @@ function Relay.Out(parts, logged, done, key, urgent, options, anyway, at, copied
 	-- (1.5.5) While provisional relays carry our words, our census report goes to two of them (its
 	-- guild's hash picks which): a row counts where two provisional snapshots agree (Data's witnesses).
 	local F = Fallback()
-	if OwnReport(parts) and F and not Relay.IsRelay(ns.me) and F.Active() then
+	if OwnReport(parts) and F and not Relay.IsOwnRelay() and F.Active() then
 		local targets = F.ReportTargets(GetGuildInfo and GetGuildInfo("player") or ns.me or "")
 		if #targets > 1 then
 			local left, ok = #targets, false
@@ -1019,13 +1118,14 @@ function Relay.GuildWordAllowed(guild, word)
 	return not Relay.FEDERATION_WORDS[word:sub(1, 2)] or ns.SharedGuildAllowed(guild)
 end
 
-ToGuild = function(flag, origin, text, census)
+ToGuild = function(flag, origin, text, census, sendGuard)
 	if not IsInGuild() then return false end
 	local options
-	if Relay.FEDERATION_WORDS[text:sub(1, 2)] then
+	if sendGuard or Relay.FEDERATION_WORDS[text:sub(1, 2)] then
 		local guild = GetGuildInfo("player")
 		local function Guard()
-			return not ns.SharedToolsActive() or (guild == GetGuildInfo("player") and Relay.GuildWordAllowed(guild, text) and ns.SharedToolsHere())
+			return (not sendGuard or sendGuard() == true) and (not ns.SharedToolsActive()
+				or (guild == GetGuildInfo("player") and Relay.GuildWordAllowed(guild, text) and ns.SharedToolsHere()))
 		end
 		if not Guard() then return false end
 		options = { guard = Guard }
@@ -1129,7 +1229,7 @@ local dripping = false
 local refillCensusAcross -- assigned by the mesh; run when an across slot is freed
 
 local function CensusAcrossAllowed()
-	return Relay.On() and Relay.IsSignedRelay(ns.me) and not (ns.QuietPresence and ns.QuietPresence())
+	return Relay.On() and Relay.IsOwnSignedRelay() and not (ns.QuietPresence and ns.QuietPresence())
 end
 
 -- The pieces of a word, in order, once all of them are here; false while some are missing;
@@ -1846,6 +1946,7 @@ end
 -- that hold the network together).
 local function Exempt(sender)
 	local full = ns.FullName(sender)
+	if not Relay.PeerRealmAllowed(sender) then return false end
 	if full == ns.me then return true end
 	if type(ns.IsKingCharacter) == "function" and ns.IsKingCharacter(full) == true then return true end
 	return Relay.IsRelay(sender)
@@ -1924,7 +2025,7 @@ end
 -- it (its registration's form, Identify); keyed as the ping's answer, which it replaces when that
 -- one still waits. Fanned out to nobody.
 function Relay.HandlePresent(dist, sender, text)
-	if dist ~= "WHISPER" or not Relay.On() or not Relay.IsRelay(ns.me) then return false end
+	if dist ~= "WHISPER" or not Relay.On() or not Relay.IsOwnRelay() then return false end
 	local named = tostring(text):match("^RI~(.*)$")
 	if not named then return false end
 	local now = Now()
@@ -2278,7 +2379,7 @@ end
 -- carry (OnlyFront). True when noted. (The review of 1.6.0) As the server writes him first (ns.Normal):
 -- a "First-Surname" cut at its hyphen never met the lane's "First Surname-Realm".
 function Relay.HeardInChannel(sender, text)
-	if not Relay.On() or not Relay.IsRelay(ns.me) or type(sender) ~= "string" or type(text) ~= "string"
+	if not Relay.On() or not Relay.IsOwnRelay() or type(sender) ~= "string" or type(text) ~= "string"
 		or text:sub(1, 3) ~= "M1~" then return false end
 	local now = Now()
 	local line = Lower(ns.ShortName(ns.Normal(sender))) .. "|" .. text
@@ -2834,7 +2935,7 @@ end
 -- enough local send slots for its whole fan-out before Verify starts the resend.
 function Relay.ApprovalResendCost(body)
 	if not Relay.On() then return 1 end
-	if not Relay.IsRelay(ns.me) then return #body + 5 > 255 and 2 or 1 end
+	if not Relay.IsOwnRelay() then return #body + 5 > 255 and 2 or 1 end
 	local now, targets = Now(), 1 -- allow one local reporter or guild handoff too
 	for _, name in ipairs(Relay.Names(false)) do
 		if (offline[name:lower()] or 0) <= now then targets = targets + 1 end
@@ -2848,7 +2949,7 @@ end
 -- MAX_QUEUE parts. A relay that asked takes it as RW; any other client as RM from its relay, and
 -- hands it to its guild once (HandleRelayed). One urgent transfer. True when queued.
 function Relay.Direct(target, body, key)
-	if not Relay.On() or not Relay.IsRelay(ns.me) or type(target) ~= "string" or target == "" or type(body) ~= "string" then return false end
+	if not Relay.On() or not Relay.IsOwnRelay() or type(target) ~= "string" or target == "" or type(body) ~= "string" then return false end
 	if ns.ShortName(target):lower() == ns.ShortName(ns.me or ""):lower() then return false end
 	local kind = Relay.IsRelay(target) and "RW" or "RM"
 	local pieces = Envelope(kind, kind .. "~P~" .. ns.me .. "~" .. body)
@@ -2869,7 +2970,7 @@ function Relay.HandleIn(dist, sender, text)
 	if dist ~= "WHISPER" or not Relay.On() then return false end
 	local flag, body = tostring(text):match("^RL~([LP])~(.*)$")
 	if not flag then return false end
-	if not Relay.IsRelay(ns.me) then -- (only a relay's client answers hop 1; 1.5.5: or a fallback relay)
+	if not Relay.IsOwnRelay() then -- (only a relay's client answers hop 1; 1.5.5: or a fallback relay)
 		local F = ns.RelayFallback
 		if type(F) == "table" and not F.missing and type(F.HandleIn) == "function" then
 			return F.HandleIn(dist, sender, text) == true
@@ -2951,7 +3052,7 @@ function Relay.HandleIn(dist, sender, text)
 	-- author's presence and release, the Treasury's ask, a census look, the fallback's candidates) goes
 	-- to every other signed relay (RW), answered or not; each hands it to its own registrants past
 	-- their trickle and sends it on to nobody. Before, it reached this relay's own guilds alone.
-	if fresh and origin == ns.me and StaffKind(body) and Relay.IsSignedRelay(ns.me) then ToRelays(flag, origin, body, true) end
+	if fresh and origin == ns.me and StaffKind(body) and Relay.IsOwnSignedRelay() then ToRelays(flag, origin, body, true) end
 	-- (1.5.5) This relay's own census claim (CG~n~C~, every GLOBAL_EVERY on a relay the census does not
 	-- trust) and its census ask (CG~n~Q~): heard here alone. Fanned out, each was a whisper to every
 	-- registrant, and none needs either: the guilds' answers come to this relay, which hears them all.
@@ -2983,7 +3084,7 @@ function Relay.HandleAcross(dist, sender, text)
 	if dist ~= "WHISPER" or not Relay.On() then return false end
 	local flag, origin, body = tostring(text):match("^RX~([LP])~([^~]+)~(.*)$")
 	if not flag then return false end
-	if not Relay.IsSignedRelay(sender) or not Relay.IsRelay(ns.me) then stats.dropped = stats.dropped + 1 return false end
+	if not Relay.IsSignedRelay(sender) or not Relay.IsOwnRelay() then stats.dropped = stats.dropped + 1 return false end
 	verified[ns.ShortName(sender):lower()] = Now()
 	if Remembered(origin, body) then return true end
 	-- (1.5.4) A word of a client marked as a modified build (Builds.lua): forwarded to nobody.
@@ -3017,7 +3118,7 @@ function Relay.HandleVerify(dist, sender, text)
 	-- RW count once; a copy that came first by our own guild (a guildmate reports to that relay) does
 	-- not keep our registrants from it.
 	if StaffKind(body) then
-		if not Relay.IsRelay(ns.me) or not Relay.IsSignedRelay(sender) or Lower(ns.ShortName(origin)) ~= Lower(ns.ShortName(sender)) then
+		if not Relay.IsOwnRelay() or not Relay.IsSignedRelay(sender) or Lower(ns.ShortName(origin)) ~= Lower(ns.ShortName(sender)) then
 			stats.dropped = stats.dropped + 1
 			return false
 		end
@@ -3027,7 +3128,7 @@ function Relay.HandleVerify(dist, sender, text)
 		WithHop("W", sender, ToReporters, flag, origin, body, sender, flag == "L" and FirstSanction(origin, body, Now()))
 		return true
 	end
-	if not Relay.IsRelay(sender) or not Relay.IsRelay(ns.me) or not (body:match("^GV~1~[ARQS]~") or body:match("^BD~1~")) then
+	if not Relay.IsRelay(sender) or not Relay.IsOwnRelay() or not (body:match("^GV~1~[ARQS]~") or body:match("^BD~1~")) then
 		stats.dropped = stats.dropped + 1
 		return false
 	end
@@ -3093,7 +3194,7 @@ end
 -- The relay's answer to our ping: "RY~", or (1.5.4) RY~<version> from a relay that holds our
 -- presentation. Either way we present ourselves to it (PresentTo) before what waited goes.
 function Relay.HandleAck(dist, sender, text)
-	if dist ~= "WHISPER" then return false end
+	if dist ~= "WHISPER" or not Relay.RegionAllows(sender) then return false end
 	local named = tostring(text):match("^RY~(.*)$")
 	if not named then return false end
 	local key = ns.ShortName(sender):lower()
@@ -3170,10 +3271,14 @@ end
 local function RulesAuthor(name)
 	return (type(ns.IsAuthorName) == "function" and ns.IsAuthorName(name) == true) or Relay.IsLaunchAuthor(name)
 end
+function Relay.IsOwnRulesAuthor()
+	if ns.realm == "?" and ns.IsOwnAuthor then return ns.IsOwnAuthor() end
+	return RulesAuthor(ns.me)
+end
 -- The author's client hands its rules to every relay it knows: at login and every RULES_EVERY, and
 -- at once when they change (force).
 function Relay.SendRules(force)
-	if not Relay.On() or not RulesAuthor(ns.me) then return false end
+	if not Relay.On() or not Relay.IsOwnRulesAuthor() then return false end
 	local r = ns.rdb and ns.rdb.relayRules
 	if type(r) ~= "table" or (r.rev or 0) < 1 then return false end
 	local now = Now()
@@ -3185,7 +3290,7 @@ function Relay.SendRules(force)
 end
 -- A relay asks the others for rules newer than its own: at login and every RULES_EVERY.
 function Relay.AskRules(force)
-	if not Relay.On() or not Relay.IsRelay(ns.me) then return false end
+	if not Relay.On() or not Relay.IsOwnRelay() then return false end
 	local now = Now()
 	if not force and now - lastRulesAsk < Relay.RULES_EVERY then return false end
 	lastRulesAsk = now
@@ -3203,8 +3308,8 @@ end
 function Relay.HandleRules(dist, sender, text)
 	if dist ~= "WHISPER" or not Relay.On() then return false end
 	local body = tostring(text):match("^RU~1~(.*)$")
-	if not body or not Relay.IsRelay(ns.me) then return false end
-	if not (Relay.IsRelay(sender) or RulesAuthor(sender)) then
+	if not body or not Relay.IsOwnRelay() then return false end
+	if not Relay.PeerRealmAllowed(sender) or not (Relay.IsRelay(sender) or RulesAuthor(sender)) then
 		stats.dropped = stats.dropped + 1
 		return false
 	end
@@ -3273,7 +3378,7 @@ end
 -- and the rules in force.
 function Relay.Report(now)
 	now = now or Now()
-	local lines = { L.RELAY_REPORT_HEAD:format(tostring(ns.me), tostring(ns.VERSION), Relay.IsRelay(ns.me) and L.RELAY_REPORT_RELAY or L.RELAY_REPORT_NOT_RELAY),
+	local lines = { L.RELAY_REPORT_HEAD:format(tostring(ns.me), tostring(ns.VERSION), Relay.IsOwnRelay() and L.RELAY_REPORT_RELAY or L.RELAY_REPORT_NOT_RELAY),
 		Relay.RulesLine(now) }
 	local function Ago(t) return L.RELAY_AGO:format(math.floor(math.max(0, now - t) / 60)) end
 	local shown = Relay.Presentations(now)
@@ -3307,7 +3412,7 @@ function Relay.Slash(rest)
 	local cmd = (words[1] or ""):lower()
 	if cmd == "admitted" then return Relay.ShowReport() end
 	if cmd == "rules" and words[2] then
-		if not RulesAuthor(ns.me) then
+		if not Relay.IsOwnRulesAuthor() then
 			ns.Print(L.RELAY_RULES_AUTHOR)
 			return false
 		end
@@ -3395,7 +3500,7 @@ Relay.QuietLines = QuietLines
 -- reporter, keyed: the latest alone waits in the queue).
 local lastGlobal = -math.huge
 function Relay.SendGlobal(force)
-	if not Relay.On() or not Relay.IsRelay(ns.me) then return false end
+	if not Relay.On() or not Relay.IsOwnRelay() then return false end
 	local now = Now()
 	if not force and now - lastGlobal < Relay.GLOBAL_EVERY then return false end
 	local D = ns.Data
@@ -3403,6 +3508,31 @@ function Relay.SendGlobal(force)
 	lastGlobal = now
 	return D.SendGlobalCensus() == true
 end
+
+-- Load order puts Relay's LOGIN before Workshop verifies the release lists.
+-- Track the role and store separately so each new scope starts immediately and
+-- a later signed promotion uses the same recurring timer.
+(function()
+	local started, store, wasRelay, wasAuthor
+	local function RuleRound(periodic)
+		if not started then return end
+		local active = Relay.On() and Relay.IsOwnRelay()
+		local author = active and Relay.IsOwnRulesAuthor()
+		local ask = active and (not wasRelay or store ~= ns.rdb)
+		local send = author and (not wasAuthor or store ~= ns.rdb)
+		store, wasRelay, wasAuthor = ns.rdb, active, author
+		if active and (periodic or ask) then ns.SafeCall("relay rules", Relay.AskRules, ask) end
+		if author and (periodic or send) then ns.SafeCall("relay rules", Relay.SendRules, send) end
+	end
+	ns.On("LOGIN", function()
+		if started or (not Relay.On() and ns.realm ~= "?") then return end
+		started = true
+		RuleRound(false)
+		if ns.Every then ns.Every(Relay.RULES_EVERY, "relay rules", function() RuleRound(true) end) end
+	end)
+	ns.On("REALM_IDENTITY_CHANGED", function() RuleRound(false) end)
+	ns.On("SIGNED_COUNCIL_CHANGED", function() RuleRound(false) end)
+end)()
 
 ns.On("LOGIN", function()
 	if not Relay.On() then return end
@@ -3413,17 +3543,6 @@ ns.On("LOGIN", function()
 	-- one: the signed list may arrive after the login).
 	if ns.After then ns.After(10, "relay mesh", function() ns.SafeCall("relay mesh", Relay.Mesh) end) end
 	if ns.Every then ns.Every(Relay.MESH_EVERY, "relay mesh", Relay.Mesh) end
-	-- (1.5.4) The relay rules: asked of the other relays, and handed to them by the author's client.
-	if Relay.IsRelay(ns.me) then
-		ns.SafeCall("relay rules", Relay.AskRules, true)
-		ns.SafeCall("relay rules", Relay.SendRules, true)
-		if ns.Every then
-			ns.Every(Relay.RULES_EVERY, "relay rules", function()
-				ns.SafeCall("relay rules", Relay.AskRules)
-				ns.SafeCall("relay rules", Relay.SendRules)
-			end)
-		end
-	end
 end)
 
 -- (1.5.5) What the relay's lanes share (no behaviour of its own): the hop a word came by ("L" RL at a
@@ -3529,6 +3648,7 @@ end
 -- the King's, the launch pins or a Treasurer the signed list names give; the code's Treasurer pins
 -- alone make a relay, not a signed one (they are no mesh peer, and no RX is taken from them).
 function Relay.IsSignedRelay(name)
+	if not Relay.PeerRealmAllowed(name) or not Relay.RegionAllows(name) then return false end
 	local key = Lower(ns.ShortName(name or ""))
 	if key == "" then return false end
 	for _, n in ipairs(Relay.Names(true, true)) do if n:lower() == key then return true end end
@@ -3616,7 +3736,7 @@ function mesh.Join(name, now)
 	ns.Comm.Whisper(name, ("RJ~1~%d~%d"):format(regs, tree), "relay rj " .. key, true)
 end
 function mesh.JoinAnswered()
-	if not Relay.On() or not Relay.IsSignedRelay(ns.me) then return end
+	if not Relay.On() or not Relay.IsOwnSignedRelay() then return end
 	local now, mine = Now(), Lower(ns.ShortName(ns.me or ""))
 	for _, n in ipairs(Relay.Names(false, true)) do
 		local key = n:lower()
@@ -3627,7 +3747,7 @@ function mesh.JoinAnswered()
 	end
 end
 function Relay.Mesh()
-	if not Relay.On() or not Relay.IsSignedRelay(ns.me) then return false end
+	if not Relay.On() or not Relay.IsOwnSignedRelay() then return false end
 	local now, mine = Now(), Lower(ns.ShortName(ns.me or ""))
 	mesh.n.rounds = (mesh.n.rounds or 0) + 1
 	for _, n in ipairs(Relay.Names(false, true)) do
@@ -3645,7 +3765,7 @@ function Relay.HandleMesh(dist, sender, text)
 	local regs, tree = tostring(text):match("^RJ~1~(%d+)~(%d+)")
 	if not regs then return false end
 	local key, now = Lower(ns.ShortName(sender or "")), Now()
-	if key == "" or key == Lower(ns.ShortName(ns.me or "")) or not Relay.IsSignedRelay(ns.me) or not Relay.IsSignedRelay(sender) then
+	if key == "" or key == Lower(ns.ShortName(ns.me or "")) or not Relay.IsOwnSignedRelay() or not Relay.IsSignedRelay(sender) then
 		stats.dropped = stats.dropped + 1
 		return false
 	end
@@ -3711,7 +3831,7 @@ function Relay.BugLines(maxBytes)
 			end
 		end
 		return ("pick=%s sure=%s live=%d answered=%d signed=%s regs=%d out=%d fwd=%d dlv=%d drop=%d dead=%d trickled=%d kept=%d across=%d verifyAcross=%d"):format(
-			tostring(s.relay or "-"), s.sure and "y" or "n", live, answered, Relay.IsSignedRelay(ns.me) and "y" or "n",
+			tostring(s.relay or "-"), s.sure and "y" or "n", live, answered, Relay.IsOwnSignedRelay() and "y" or "n",
 			s.reporters or 0, s.out or 0, s.forwarded or 0, s.delivered or 0, s.dropped or 0, s.dead or 0, s.trickled or 0,
 			s.kept or 0, s.across or 0, s.verifyAcross or 0)
 	end)
@@ -3746,6 +3866,7 @@ function Relay.BugLines(maxBytes)
 			flight and (" sending %s to %s %d/%d"):format(tostring(flight.word), tostring(flight.name), flight.index, #flight.batches) or "")
 	end)
 	Part("tree", function() return mesh.Module(ns.RelayTree, "Stats") end)
+	Part("membership", function() return mesh.Module(ns.FederationMembership, "Stats") end)
 	Part("census", function() return mesh.Module(ns.Data, "CensusStats") end)
 	Part("fallback", function() return mesh.Module(ns.RelayFallback, "Stats") end)
 	return out
@@ -3755,13 +3876,15 @@ Relay.ResetHooks[#Relay.ResetHooks + 1] = function() -- (the mesh's)
 	mesh.census = nil
 end
 
--- Tests: a clean slate.
-function Relay.Reset()
+-- Clear runtime transport state. A scope change preserves the recovered store.
+function Relay.Reset(reason)
+	local held = {}
+	if reason then for i, entry in ipairs(pending) do held[i] = entry end end
 	wipe(offline); wipe(verified); wipe(pinged); wipe(reporters); wipe(seen); wipe(pending); wipe(budget)
 	seenCount, lastRegister, holding, flushing, lastGlobal = 0, -math.huge, false, false, -math.huge
 	lastVerifyAsk = -math.huge
 	wipe(presentedMem); wipe(refused); wipe(relayVersion); wipe(presentedTo); wipe(rulesSent) -- (1.5.4)
-	if type(ns.rdb) == "table" then ns.rdb.relayPresented = nil end
+	if not reason and type(ns.rdb) == "table" then ns.rdb.relayPresented = nil end
 	denied, lastRulesAsk, lastRulesSend, listed, listedFrom = nil, -math.huge, -math.huge, nil, nil
 	wipe(snapshotTransfers); wipe(crownSent); wipe(kingSent); wipe(crownLayer); wipe(grantSent); wipe(presented)
 	crownBucket.tokens, crownBucket.at = 0, -math.huge
@@ -3777,4 +3900,7 @@ function Relay.Reset()
 	for k in pairs(stats) do stats[k] = 0 end
 	hop, hopSender = nil, nil -- (1.5.5)
 	for _, fn in ipairs(Relay.ResetHooks) do fn() end
+	for _, entry in ipairs(held) do
+		if entry.done then ns.SafeCall("relay scope changed", entry.done, false, reason) end
+	end
 end

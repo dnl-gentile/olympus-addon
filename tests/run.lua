@@ -7602,7 +7602,8 @@ assert(loadfile(ROOT .. "tests/relay-admit.lua"))(ns, test, eq, { RelayWorld = R
 -- 1.5.5: the provisional relays and Forever's no-channel rule (tests/relay-fallback.lua).
 assert(loadfile(ROOT .. "tests/relay-fallback.lua"))(ns, test, eq, { RelayWorld = RelayWorld, addon = ADDON_DIR })
 assert(loadfile(ROOT .. "tests/roster-subrealm.lua"))(ns, test, eq)
-assert(loadfile(ROOT .. "tests/roster-guid.lua"))(ns, test, eq)
+assert(loadfile(ROOT .. "tests/realm-recovery.lua"))(ns, test, eq, ROOT)
+assert(loadfile(ROOT .. "tests/roster-guid.lua"))(ns, test, eq, ROOT)
 -- 1.5.5: every chat line reaches every member once (tests/chat-delivery.lua).
 assert(loadfile(ROOT .. "tests/chat-delivery.lua"))(ns, test, eq, { RelayWorld = RelayWorld, addon = ADDON_DIR })
 assert(loadfile(ROOT .. "tests/king-crown-relay.lua"))(ns, test, eq, { RelayWorld = RelayWorld, addon = ADDON_DIR })
@@ -17403,6 +17404,142 @@ test("1.5.5 the signed lists the release carries: taken at login with the key; a
 			eq(RelayScheduled(), true, "his file: relayed after login, as ever")
 		end)
 		ns.SHIPPED_LISTS = saved
+		if not ok then error(err, 0) end
+	end)
+end)
+
+test("council linked-store callbacks: the startup and retry queries use current merged lists", function()
+	WithTestCouncil(function()
+		local W = ns.Workshop
+		local saved = { realm = ns.realm, group = ns.group, rdb = ns.rdb, shipped = ns.SHIPPED_LISTS, every = ns.Every,
+			send = ns.Comm.Send, by = ns.COUNCIL_BY_GROUP }
+		local ok, err = pcall(function()
+			local timers, queries, tickers, clock = {}, {}, 0, 2000000000
+			ns.After = function(_, label, callback) timers[#timers + 1] = { label = label, callback = callback } end
+			ns.Every = function() tickers = tickers + 1 end
+			ns.Now = function() return clock end
+			ns.Comm.Send = function(dist, text) if dist == "CHANNEL" and text:match("^HQ~") then queries[#queries + 1] = text end end
+			ns.realm, ns.group, ns.rdb, ns.SHIPPED_LISTS, ns.COUNCIL_BY_GROUP = "Realm", "Realm", { guilds = {}, seen = {} }, nil, nil
+			W.CouncilLogin()
+			local startup = timers[#timers]
+			eq(startup.label, "council lists")
+			assert(W.TakeTitles(COUNCIL_TEST_TITLES))
+			local first = ns.rdb
+			-- Core.LinkRealms changes store/group without a native identity event.
+			ns.rdb, ns.group = { guilds = {}, seen = {} }, "Realm+Other"
+			assert(W.TakeTitles(COUNCIL_TEST_PUBLIC))
+			startup.callback()
+			eq(queries[1], "HQ~0~1800000005", "the original startup timer arms the merged store's query")
+			eq(ns.rdb.councilTitles.blob, COUNCIL_TEST_PUBLIC, "newer held decisions remain intact")
+			local retry = timers[#timers]
+			assert(retry ~= startup, "a bounded follow-up query was scheduled")
+			ns.rdb, ns.group, clock = first, "Realm", clock + W.LIST_ASK_AGAIN + 1
+			retry.callback()
+			eq(queries[2], "HQ~0~1800000002", "retry timers also build the query from the current store")
+			eq(tickers, 1, "manual linking never installs another council ticker")
+		end)
+		ns.realm, ns.group, ns.rdb, ns.SHIPPED_LISTS, ns.Every = saved.realm, saved.group, saved.rdb, saved.shipped, saved.every
+		ns.Comm.Send, ns.COUNCIL_BY_GROUP = saved.send, saved.by
+		if not ok then error(err, 0) end
+	end)
+end)
+
+test("council linked-store callbacks: the startup relay sends the merged store's newer checked lists", function()
+	WithTestCouncil(function()
+		local W = ns.Workshop
+		local saved = { realm = ns.realm, group = ns.group, rdb = ns.rdb, shipped = ns.SHIPPED_LISTS, every = ns.Every,
+			by = ns.COUNCIL_BY_GROUP }
+		local ok, err = pcall(function()
+			local timers, relayed, tickers = {}, {}, 0
+			ns.After = function(_, label, callback) timers[#timers + 1] = { label = label, callback = callback } end
+			ns.Every = function() tickers = tickers + 1 end
+			ns.Comm.SendChunked = function(text) relayed[#relayed + 1] = text end
+			ns.realm, ns.group, ns.rdb, ns.SHIPPED_LISTS, ns.COUNCIL_BY_GROUP = "Realm", "Realm", { guilds = {}, seen = {} }, nil, nil
+			ns.COUNCIL_SIGNED, ns.COUNCIL_TITLES = COUNCIL_TEST_NAMES4, COUNCIL_TEST_TITLES
+			W.CouncilLogin()
+			local ownRelay
+			for _, timer in ipairs(timers) do if timer.label == "council" then ownRelay = timer.callback end end
+			assert(ownRelay)
+			ns.rdb, ns.group = { guilds = {}, seen = {} }, "Realm+Other"
+			assert(W.TakeCouncil(COUNCIL_TEST_NAMES2)); assert(W.TakeTitles(COUNCIL_TEST_PUBLIC))
+			ownRelay()
+			eq(relayed[1], "HS~" .. COUNCIL_TEST_NAMES2, "the relay reads newer checked names after the merge")
+			eq(relayed[2], "HT~" .. COUNCIL_TEST_PUBLIC, "the relay reads newer checked titles after the merge")
+			eq(ns.rdb.council.blob, COUNCIL_TEST_NAMES2); eq(ns.rdb.councilTitles.blob, COUNCIL_TEST_PUBLIC)
+			eq(tickers, 1)
+		end)
+		ns.realm, ns.group, ns.rdb, ns.SHIPPED_LISTS, ns.Every = saved.realm, saved.group, saved.rdb, saved.shipped, saved.every
+		ns.COUNCIL_BY_GROUP = saved.by
+		if not ok then error(err, 0) end
+	end)
+end)
+
+test("council realm recovery: bundled signed roles are applied after an unknown login and newer held decisions survive", function()
+	WithTestCouncil(function()
+		local W = ns.Workshop
+		local saved = { realm = ns.realm, group = ns.group, rdb = ns.rdb, shipped = ns.SHIPPED_LISTS, every = ns.Every }
+		local ok, err = pcall(function()
+			local timers, tickers = {}, 0
+			ns.After = function(_, label, callback) timers[#timers + 1] = { label = label, callback = callback } end
+			ns.Every = function() tickers = tickers + 1 end
+			ns.realm, ns.group, ns.rdb = "?", "?", { guilds = {}, seen = {} }
+			ns.SHIPPED_LISTS = { { nil, COUNCIL_TEST_ELSEWHERE }, { COUNCIL_TEST_NAMES4, COUNCIL_TEST_TITLES } }
+			W.CouncilLogin()
+			eq(ns.rdb.council, nil); eq(ns.rdb.councilTitles, nil); eq(tickers, 1)
+			ns.realm, ns.group, ns.rdb = "Realm", "Realm", { guilds = {}, seen = {} }
+			assert(W.CouncilRealmChanged, "known-scope recovery must retry the bundled signatures without another login")
+			W.CouncilRealmChanged()
+			eq(ns.rdb.council.blob, COUNCIL_TEST_NAMES4); eq(ns.rdb.councilTitles.blob, COUNCIL_TEST_TITLES)
+			eq(ns.IsHighCouncillor("Fourth Mod-Realm"), true)
+			eq(W.PasteTitles(COUNCIL_TEST_PUBLIC), true)
+			W.CouncilRealmChanged()
+			eq(ns.rdb.councilTitles.blob, COUNCIL_TEST_PUBLIC, "a newer held signature wins over the bundled list")
+			eq(tickers, 1, "scope recovery never installs another council ticker")
+		end)
+		ns.realm, ns.group, ns.rdb, ns.SHIPPED_LISTS, ns.Every = saved.realm, saved.group, saved.rdb, saved.shipped, saved.every
+		if not ok then error(err, 0) end
+	end)
+end)
+
+test("council realm recovery: old startup callbacks cannot relay or arm queries in the recovered scope", function()
+	WithTestCouncil(function()
+		local W = ns.Workshop
+		local saved = { realm = ns.realm, group = ns.group, rdb = ns.rdb, shipped = ns.SHIPPED_LISTS, every = ns.Every,
+			send = ns.Comm.Send, by = ns.COUNCIL_BY_GROUP }
+		local ok, err = pcall(function()
+			local timers, tickers, relayed, queries = {}, 0, {}, 0
+			ns.After = function(_, label, callback) timers[#timers + 1] = { label = label, callback = callback } end
+			ns.Every = function() tickers = tickers + 1 end
+			ns.Comm.SendChunked = function(text) relayed[#relayed + 1] = text end
+			ns.Comm.Send = function(dist, text) if dist == "CHANNEL" and text:match("^HQ~") then queries = queries + 1 end end
+			ns.realm, ns.group, ns.rdb = "?", "?", { guilds = {}, seen = {} }
+			ns.SHIPPED_LISTS = nil
+			ns.COUNCIL_BY_GROUP = { Realm = { COUNCIL_TEST_NAMES2, COUNCIL_TEST_PUBLIC } }
+			ns.COUNCIL_SIGNED, ns.COUNCIL_TITLES = COUNCIL_TEST_NAMES4, COUNCIL_TEST_TITLES
+			W.CouncilLogin()
+			local old = timers; timers = {}
+			ns.realm, ns.group, ns.rdb = "Realm", "Realm", { guilds = {}, seen = {} }
+			assert(W.CouncilRealmChanged, "late recovery must restore the matching private local lists")
+			W.CouncilRealmChanged()
+			eq(ns.rdb.council.blob, COUNCIL_TEST_NAMES2); eq(ns.rdb.councilTitles.blob, COUNCIL_TEST_PUBLIC)
+			for _, timer in ipairs(old) do timer.callback() end
+			eq(#relayed, 0, "the old scope's fifteen-second relay was cancelled"); eq(queries, 0)
+			local ownRelay
+			for _, timer in ipairs(timers) do if timer.label == "council" then ownRelay = timer.callback end end
+			assert(ownRelay); ownRelay(); assert(#relayed > 0, "the current scope can relay its checked local lists")
+			local prior = timers; timers = {}
+			ns.rdb = { guilds = {}, seen = {} }
+			ns.COUNCIL_BY_GROUP, ns.COUNCIL_SIGNED, ns.COUNCIL_TITLES = nil, nil, nil
+			W.CouncilRealmChanged()
+			for _, timer in ipairs(prior) do if timer.label == "council lists" then timer.callback() end end
+			eq(W.AskLists(), false, "an old ask callback cannot arm the new scope early")
+			local arms = 0
+			local current = timers; timers = {}
+			for _, timer in ipairs(current) do if timer.label == "council lists" then arms = arms + 1; timer.callback() end end
+			eq(arms, 1, "one bounded startup query is rearmed"); eq(queries, 1); eq(tickers, 1)
+		end)
+		ns.realm, ns.group, ns.rdb, ns.SHIPPED_LISTS, ns.Every = saved.realm, saved.group, saved.rdb, saved.shipped, saved.every
+		ns.Comm.Send, ns.COUNCIL_BY_GROUP = saved.send, saved.by
 		if not ok then error(err, 0) end
 	end)
 end)
@@ -30670,7 +30807,8 @@ do
 		local reg = {}
 		assert(loadfile(ADDON_DIR .. "GamepadRegistry.lua"))("Olympus", reg)
 		assert(type(reg.GAMEPAD) == "table" and #reg.GAMEPAD >= 20, "the list")
-		eq(reg.GAMEPAD_CHECKED_BUILD, 70790, "Forever 1.60.1's build, the pins were checked on")
+		local fixtureBuild = assert(loadfile(ROOT .. "tests/fixtures/forever-api.lua"))().build
+		eq(reg.GAMEPAD_CHECKED_BUILD, fixtureBuild, "the registry pins match the native API fixture build")
 		local GUARDS = { gate = true, own = true, click = true, exempt = true, isolated = true }
 		local PAD = { park = true, inert = true, reload = true, stays = true }
 		local MOUSE = { install = true, on = true, nothing = true }
@@ -30692,7 +30830,7 @@ do
 			for _, f in ipairs(vendor) do assert(ReadFile(ADDON_DIR .. f), e.id .. ": " .. f .. " exists") end
 			if e.guard == "isolated" then assert(type(e.pins) == "table" and #e.pins > 0, e.id .. ": the game's lines that isolate it") end
 		end
-		for _, id in ipairs({ "slash", "communities-button", "tooltip-unit", "error-handler", "escape-list", "worldmap-icons", "map-overlay",
+		for _, id in ipairs({ "layout-studio", "slash", "communities-button", "tooltip-unit", "error-handler", "escape-list", "worldmap-icons", "map-overlay",
 			"dialogs", "chat-box", "issue-reporter", "who-quiet", "who", "chat-key", "player-menu", "borders", "chat-marks", "nameplates", "minimap" }) do
 			assert(seen[id], "listed: " .. id)
 		end
@@ -30722,9 +30860,9 @@ do
 		end
 		assert(n >= 15, "the ids asked: " .. n)
 		assert(asked["communities-button"], "GuildFrame.lua's, through its GATE constant")
-		-- Loaded right after Core.lua (the list first), before every file that asks it.
+		-- After Core, the registry and gate precede the layout bridge, which must be ready before UI construction.
 		local toc = assert(ReadFile(ADDON_DIR .. "Olympus.toc"))
-		assert(toc:find("\nCore%.lua\r?\nGamepadRegistry%.lua\r?\nGamepad%.lua\r?\nDiagnostics%.lua"), "the toc's order")
+		assert(toc:find("\nCore%.lua\r?\nGamepadRegistry%.lua\r?\nGamepad%.lua\r?\nLayoutStudio%.lua\r?\nDiagnostics%.lua"), "the toc's order")
 		WithStyle(function(style)
 			local w = NewGate(nil, style)
 			local G = w.G
@@ -30741,7 +30879,7 @@ do
 			eq(G.Allowed("no-such-thing"), false)
 			eq(#w.errors, 1, "reported once"); assert(w.errors[1]:find("no-such-thing", 1, true), w.errors[1])
 			assert(G.StatusLine():find("not listed: no-such-thing", 1, true), G.StatusLine())
-			assert(G.StatusLine():find("integrations listed (checked on build 70790)", 1, true), G.StatusLine())
+			assert(G.StatusLine():find(("integrations listed (checked on build %d)"):format(fixtureBuild), 1, true), G.StatusLine())
 			-- Asked while the files load, before the error capture exists: reported the next time.
 			local early = {}
 			local w2 = NewGate(function(_, gns) gns.CaptureError = false end, style)
@@ -57487,18 +57625,17 @@ do
 		end)
 	end)
 
-	-- (Changed on purpose, 1.1.5, the author's call: no mark before a name in a header, where the
-	-- King's crown, the High Council's mark, silver, bronze and the star were. Olympus's marks are in
-	-- the game's own chat now, where players outside Olympus are; the name's colour, the Treasurer's
-	-- coin and the King's tags stay.)
-	test("1.1.1 Chat tab: a header: no mark before the name (1.1.5); the High Council's colour, the class's, the Treasurer's coin, Steward and Hand", function()
+	-- 1.6.5 restores verified office marks to these headers; the old no-mark assertion now
+	-- checks the requested positive result, while ordinary members still get no star.
+	test("1.6.5 Chat tab: verified header marks retain the High Council colour, class colour, Treasurer coin, Steward and Hand", function()
 		WithWindow(function(w)
 			local saved = { byName = ns.Roster.byName, rankName = GuildControlGetRankName, loginAt = ns.Comm.loginAt, steward = ns.King.IsStewardName,
-				hand = ns.King.IsHandName, tex = C_Texture, masked = ns.CouncilMasked }
+				hand = ns.King.IsHandName, tex = C_Texture, masked = ns.CouncilMasked, marks = ns.db.chatMarks }
 			local ok, err = pcall(function()
 				local bns = setmetatable({ On = function() end, RegisterEvent = function() end }, { __index = ns })
 				assert(loadfile(ADDON_DIR .. "Borders.lua"))("Olympus", bns)
 				ns.Borders = bns.Borders
+				ns.db.chatMarks = true
 				ns.rdb.council = { names = { ["sage owl"] = true } } -- (made-up names only)
 				ns.Roster.byName = { ["Raider Guy-Realm"] = 2, ["Vet Guy-Realm"] = 3, ["Plain Guy-Realm"] = 4 }
 				GuildControlGetRankName = function(i) return ({ "Master", "Officer", "Raider", "Veteran", "Member" })[i] end
@@ -57526,17 +57663,16 @@ do
 					return b.who:GetText()
 				end
 				local STAR = "|TInterface\\AddOns\\Olympus\\media\\borders\\star:14:14|t"
-				local function NoMark(h, what)
-					assert(not h:find(ns.CROWN_ICON, 1, true) and not h:find(ns.HIGH_COUNCIL_MARK, 1, true) and not h:find("|A:", 1, true)
-						and not h:find(STAR, 1, true), what .. ": no mark before the name: " .. h)
+				local function NoStar(h, what)
+					assert(not h:find(STAR, 1, true), what .. ": ordinary-member stars stay absent: " .. h)
 				end
 				for _, text in ipairs({ "the king speaks", "a councillor speaks", "a lord speaks", "a raider speaks", "a veteran speaks",
 					"a member speaks", "the treasurer speaks", "a steward speaks", "a hand speaks" }) do
-					NoMark(Header(text), text)
+					NoStar(Header(text), text)
 				end
-				eq(Header("the king speaks"):sub(1, #"Asmongold Asmongler"), "Asmongold Asmongler", "the King's name first")
+				assert(Header("the king speaks"):find("|A:nameplates-icon-elite-gold:14:14|aAsmongold Asmongler", 1, true), "the King's existing mark before his name")
 				local h = Header("a councillor speaks")
-				eq(h:sub(1, #("|c" .. ns.HIGH_COUNCIL_COLOR .. "Sage Owl|r")), "|c" .. ns.HIGH_COUNCIL_COLOR .. "Sage Owl|r", "the council's colour, first: " .. h)
+				assert(h:find("|A:nameplates-icon-elite-silver:14:14|a|c" .. ns.HIGH_COUNCIL_COLOR .. "Sage Owl|r", 1, true), "the council's existing mark and colour: " .. h)
 				RAID_CLASS_COLORS = { PALADIN = { colorStr = "fff58cba" } }
 				w.CW.Render()
 				assert(Header("a member speaks"):find("|cfff58cbaPlain Guy|r", 1, true), "the class's colour")
@@ -57560,6 +57696,7 @@ do
 			end)
 			ns.Roster.byName, GuildControlGetRankName, ns.Comm.loginAt = saved.byName, saved.rankName, saved.loginAt
 			ns.King.IsStewardName, ns.King.IsHandName, C_Texture, ns.CouncilMasked = saved.steward, saved.hand, saved.tex, saved.masked
+			ns.db.chatMarks = saved.marks
 			if not ok then error(err, 0) end
 		end)
 	end)
@@ -59807,9 +59944,11 @@ test("watch: chat moderation: the Chat tab: a deleted line keeps its greyed name
 				local doc = assert(ReadFile(ROOT .. path)):gsub("%s+", " ")
 				assert(doc:find("a line you write here keeps it muted in chat", 1, true), path .. ": the mute")
 				assert(doc:find("the line you are reading stays in its place while new lines come in and the oldest go", 1, true), path .. ": the scroll")
-				-- (1.1.5, the author's call: the Chat tab shows no mark; the rule of a proven guild is the game's
-				-- own chat's now. These asked the Chat tab's marks until then.)
-				assert(doc:find("No mark before a name since 1.1.5", 1, true), path .. ": no mark in the Chat tab")
+				-- 1.6.5 restores verified office marks in the addon tab, retaining privacy and opt-out.
+				-- This replaces the previous no-marks claim because the actual rendered behavior changed.
+				assert(doc:find("verified office mark also appears before the name", 1, true), path .. ": office mark in the Chat tab")
+				assert(doc:find("ordinary members get no star", 1, true), path .. ": no ordinary member mark")
+				assert(doc:find("the gamepad UI hide these added marks too", 1, true), path .. ": input-mode guard")
 				assert(doc:find("a plain member of another guild is in no census, so gets none", 1, true), path .. ": no mark where the guild can't be checked")
 				assert(not doc:find("from the same facts as the borders and the nameplate marks", 1, true), path .. ": no longer the same facts")
 				assert(doc:find("a click puts it back in the box when the box is empty", 1, true), path .. ": the note")
@@ -63001,6 +63140,11 @@ end)()
 				UnitIsUnit = function(a, b) return a == "player" and b == "player" end
 				UnitIsConnected = function(unit) return unit ~= "gone" end
 				UnitFullName = function(unit) if unit == "target" then return "Bob", "Realm" end return "Tester", "Realm" end
+				-- Bob's version is retained from his guild check-in. His current guild is outside Olympus.
+				GetGuildInfo = function(unit)
+					if unit == "target" then return "Wanderers" end
+					return "Olympus II", "Member", 3
+				end
 				w.hellos.Bob = "1.0.0"
 				r = MenuRoot()
 				hooks.MENU_UNIT_PLAYER(nil, r, { unit = "target" })
@@ -64981,7 +65125,7 @@ end)()
 	end)
 
 	test("1.4.0: the version, the TOC's files in order, the new message types in Comm.lua's list", function()
-		eq(ns.VERSION, "1.6.4.1") -- the release has one identity in both folders
+		eq(ns.VERSION, "1.6.5") -- the release has one identity in both folders
 		local toc = assert(ReadFile(ADDON_DIR .. "Olympus.toc"))
 		eq(toc:match("## Version:%s*(%S+)"), ns.VERSION)
 		eq(ns.Workshop.Newer("1.4.0", "1.3.3"), true, "the launch release is newer")
@@ -65436,12 +65580,14 @@ end)()
 		return n
 	end
 
-	test("1.6.4.1 release identity: the quiet patch agrees across both TOCs and retains the archived localized letters", function()
-		eq(ns.VERSION, "1.6.4.1")
+	test("1.6.5 release identity: the release agrees across all three TOCs and retains the archived localized letters", function()
+		eq(ns.VERSION, "1.6.5")
 		for _, path in ipairs({ "Olympus/Olympus.toc", "Olympus_Arena/Olympus_Arena.toc" }) do
 			local toc = assert(ReadFile(ROOT .. path))
 			eq(toc:match("## Version:%s*(%S+)"), ns.VERSION, path)
 		end
+		local site = assert(ReadFile(ROOT .. "OlympusSiteAggregate/OlympusSiteAggregate.toc"))
+		eq(site:match("## Version:%s*(%S+)"), ns.VERSION .. "-site.1")
 		for _, code in ipairs({ "enUS", "ptBR" }) do
 			local savedLocale = GetLocale
 			GetLocale = function() return code end
@@ -65496,30 +65642,31 @@ end)()
 		end)
 	end)
 
-	test("1.6.4.1 version letters: maintenance upgrades schedule no letter or retry timers and keep manual history", function()
-		local release = ns.VERSION
-		eq(release, "1.6.4.1")
-		for _, pad in ipairs({ false, true }) do
-			for _, baseline in ipairs({ "1.6.3", "1.6.4" }) do
-				WithLetters(function(w)
-					GamepadStyle(pad)
-					ns.db.lettersAutoVersion = baseline
-					ns.db.lettersRead = { ["1.6.3"] = true }
-					ns.Consent.Show():Hide()
-					w.login(); w.tick()
-					eq(w.Letters.Has(release), false, "no new letter content")
-					eq(#w.after, 0, "no delayed notice")
-					eq(#w.every, 0, "no retry polling")
-					eq(w.Letters.Ask("update"), false)
-					eq(w.Letters.Holds(), false, "no pending maintenance letter")
-					eq(w.Letters.Frame(), nil, "nothing opened")
-					eq(ns.db.lettersAutoVersion, baseline, "no invented read baseline")
-					eq(ns.db.lettersRead[release], nil, "no letter falsely marked read")
-					eq(ns.db.lettersRead["1.6.4"], nil, "unread archive remains unread")
-					eq(ns.db.lettersRead["1.6.3"], true, "old read state preserved")
-					eq(w.Letters.Show("1.6.4"), true, "archive remains available manually")
-					eq(w.Letters.Frame().version, "1.6.4")
-				end, release)
+	test("1.6.4.1 and 1.6.5 version letters: quiet upgrades schedule no letter or retry timers and keep manual history", function()
+		-- Keep the archived maintenance patch explicit; the running candidate is checked separately too.
+		for _, release in ipairs({ "1.6.4.1", ns.VERSION }) do
+			for _, pad in ipairs({ false, true }) do
+				for _, baseline in ipairs({ "1.6.3", "1.6.4" }) do
+					WithLetters(function(w)
+						GamepadStyle(pad)
+						ns.db.lettersAutoVersion = baseline
+						ns.db.lettersRead = { ["1.6.3"] = true }
+						ns.Consent.Show():Hide()
+						w.login(); w.tick()
+						eq(w.Letters.Has(release), false, "no new letter content")
+						eq(#w.after, 0, "no delayed notice")
+						eq(#w.every, 0, "no retry polling")
+						eq(w.Letters.Ask("update"), false)
+						eq(w.Letters.Holds(), false, "no pending maintenance letter")
+						eq(w.Letters.Frame(), nil, "nothing opened")
+						eq(ns.db.lettersAutoVersion, baseline, "no invented read baseline")
+						eq(ns.db.lettersRead[release], nil, "no letter falsely marked read")
+						eq(ns.db.lettersRead["1.6.4"], nil, "unread archive remains unread")
+						eq(ns.db.lettersRead["1.6.3"], true, "old read state preserved")
+						eq(w.Letters.Show("1.6.4"), true, "archive remains available manually")
+						eq(w.Letters.Frame().version, "1.6.4")
+					end, release)
+				end
 			end
 		end
 	end)
@@ -66065,21 +66212,9 @@ end)()
 		ns.Print = savedPrint
 		if not ok then error(err, 0) end
 		eq(ns.Letters.missing, true); eq(said, L.RESTART_NEEDED)
-		-- And the login names the file, as every other new file's (a /reload alone keeps the old list).
-		local logged, printed = {}, {}
-		local savedLog, savedFaction, savedMe = ns.Log, ns.CheckFaction, ns.me
-		local okLogin, errLogin = pcall(function()
-			ns.Print = function(m) printed[#printed + 1] = tostring(m) end
-			ns.Log = function(fmt, ...) logged[#logged + 1] = select("#", ...) > 0 and fmt:format(...) or fmt end
-			ns.CheckFaction = function() end
-			for _, fn in ipairs(EVENT_SCRIPTS) do fn(nil, "PLAYER_LOGIN") end
-		end)
-		ns.Print, ns.Log, ns.CheckFaction, ns.me = savedPrint, savedLog, savedFaction, savedMe
-		if not okLogin then error(errLogin, 0) end
-		local found
-		for _, l in ipairs(logged) do if l:find("not loaded until the game restarts", 1, true) and l:find("Letters.lua", 1, true) then found = l end end
-		assert(found, "the login's list: " .. table.concat(logged, " / "))
-		eq(printed[1], L.RESTART_NEEDED, "said at login")
+		-- The login diagnostic uses fresh Core clients in realm-recovery.lua. The
+		-- shared Core may already have logged in in the missing-ChatWindow test;
+		-- another PLAYER_LOGIN must not repeat its startup or its restart warning.
 		local toc = assert(ReadFile(ADDON_DIR .. "Olympus.toc"))
 		local at, n = {}, 0
 		for line in toc:gmatch("[^\n]+") do n = n + 1; at[line:gsub("%s+$", "")] = n end
@@ -66831,6 +66966,9 @@ assert(loadfile(ROOT .. "tests/recruit-revoked-destinations.lua"))(ns, test, eq)
 
 print("tests/king-census-layout.lua")
 assert(loadfile(ROOT .. "tests/king-census-layout.lua"))(ns, test, eq, { WithThrone = WithThrone, AsKing = AsKing, AsSoldier = AsSoldier })
+
+print("tests/layout-studio.lua")
+assert(loadfile(ROOT .. "tests/layout-studio.lua"))(test, eq, ROOT)
 
 -- 1.1.5: the gamepad pass (tests/gamepad.lua): whole sessions with Blizzard's gamepad UI simulated, in
 -- a model of Forever's client of their own, from a gamepad login and across switches both ways.

@@ -13,6 +13,8 @@ test("realm identity own claim: an unknown native server recovers only this char
 	local claim = client.db.arenaKey.claims[guid]
 	assert(claim and claim.name == client.name)
 	client.globals.GetRealmName, client.globals.GetNormalizedRealmName = function() return "" end, function() return "" end
+	-- Exercise the signed-claim fallback with no native profile realm available.
+	client.globals.GetPlayerInfoByGUID = function() return nil end
 	client.globals.UnitFullName = function() return "Lida", "Fenn" end
 	client.globals.WOW_PROJECT_ID = 18
 	client.ns.FOREVER_REALMS_BY_ID = {}
@@ -34,6 +36,7 @@ test("realm identity own claim: a changed signature, another character and missi
 	local client = M.Client(world, "Parric Stowe", { realm = realm, guid = guid })
 	client.Debts.ClaimParts()
 	client.globals.GetRealmName, client.globals.GetNormalizedRealmName = function() return "" end, function() return "" end
+	client.globals.GetPlayerInfoByGUID = function() return nil end
 	client.globals.UnitFullName = function() return "Parric", "Stowe" end
 	client.globals.WOW_PROJECT_ID = 18
 	client.ns.FOREVER_REALMS_BY_ID = {}

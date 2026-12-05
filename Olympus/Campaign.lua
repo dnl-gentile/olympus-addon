@@ -31,7 +31,7 @@ local function Off()
 	local M, W = ns.Moderation, ns.WatchChat
 	return (M and M.SelfOff and M.SelfOff()) or (W and not W.missing and W.Barred and W.Barred("powers"))
 end
-function Campaign.MaySet() return ns.King.IsKing() and ns.IsKingCharacter(ns.me) and not Preview() and not Off() end
+function Campaign.MaySet() return ns.King.IsKing() and ns.IsOwnKingCharacter() and not Preview() and not Off() end
 function Campaign.MayAllocate() return ns.Treasury.RealKeeper() and not Preview() and not Off() end
 function Campaign.State()
 	local s = ns.rdb and ns.rdb.campaign

@@ -2,7 +2,7 @@
 ## Title: |cffe6c35cOlympus|r
 ## Notes: Live census of every Olympus guild: army size, leaders and where everyone is on the map.
 ## Author: Olympus addon contributors
-## Version: 1.6.4.1
+## Version: 1.6.5
 ## SavedVariables: OlympusDB, OlympusRecordDB
 ## IconTexture: Interface\AddOns\Olympus\media\logo64
 ## X-License: MIT
@@ -34,6 +34,7 @@ Locales\RoleBriefingsText.lua
 Locales\GuildCharterText.lua
 Locales\MainKeyText.lua
 Locales\WatchCouncilText.lua
+Locales\CouncilBulletinText.lua
 Locales\OfficerMusterText.lua
 Locales\DuesHistoryText.lua
 Locales\DuesGraceText.lua
@@ -67,6 +68,7 @@ Locales\ruRU.lua
 Core.lua
 GamepadRegistry.lua
 Gamepad.lua
+LayoutStudio.lua
 Diagnostics.lua
 RankingRules.lua
 Perf.lua
@@ -139,6 +141,7 @@ PartyGuard.lua
 AnswerBank.lua
 Answers.lua
 Views.lua
+CouncilBulletin.lua
 CensusStats.lua
 Members.lua
 Nominees.lua

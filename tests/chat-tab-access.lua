@@ -70,6 +70,44 @@ local function World(run)
 	end)
 end
 
+for _, locale in ipairs({ "enUS", "ptBR" }) do
+	test("chat entry refusal: actual member waiting for participation is not an outsider (" .. locale .. ")", function()
+		local client = assert(loadfile(ROOT .. "tests/gamepad.lua"))("--debug")
+		local C, live = client.Session(false, { realmFrom = function() return "CAMWOWUS1Realm1PvE" end, surname = "Francis" })
+		C.units.player.guild = "OLYMPUS BALDER"
+		C.env.GetLocale = function() return locale end
+		local chunk = assert(loadfile(ROOT .. "Olympus/Locales/ChatAccessText.lua"))
+		setfenv(chunk, C.env)("Olympus", live)
+		assert(live.IsMember() and live.AccordAccepted() and not live.UI.Locked())
+		eq(live.SharedToolsHere(), false); eq(live.Channels.MyLevel(), 0)
+		local function Refused(expected)
+			local before = #C.printed
+			eq(live.ChatWindow.Open(), nil)
+			local printed = table.concat(C.printed, " ", before + 1)
+			assert(printed:find(expected, 1, true), "the actual opener explains the current local gate: expected " .. tostring(expected) .. "; got " .. printed)
+			eq(client.Main(C), nil, "refusal cannot construct or attach a chat pane")
+		end
+		local _, reason = live.UI.ChatAccess()
+		Refused(reason)
+		local sent, why = live.Channels.Send("A", "must remain blocked")
+		eq(sent, false); eq(why, "federation")
+		local access = live.UI.ChatAccess
+		live.UI.ChatAccess = nil
+		Refused(live.L.CHAT_ACCESS_UNAVAILABLE)
+		live.UI.ChatAccess = access
+		C.units.player.guild = "Travelers"
+		Refused(live.L.MEMBERS_ONLY)
+		-- Unknown identity already has a read-only page route: program activation
+		-- cannot be resolved there, so MyLevel alone does not refuse the opener.
+		C.units.player.guild = "OLYMPUS BALDER"
+		live.realm, live.group = "?", "?"
+		eq(live.ChatWindow.Open(), nil)
+		local identity = false
+		for _, row in ipairs(live.UI.SelfTestView().lines) do if row.chatAccess == "identity" then identity = true end end
+		assert(identity, "unknown realm keeps the existing identity explanation without attaching chat")
+	end)
+end
+
 test("chat tab access: pending approval keeps a visible read-only route without channel capabilities", function()
 	World(function(UI, _, View, Denied)
 		local shown = {}; for _, key in ipairs(UI.CompanionTabs()) do shown[key] = true end

@@ -2479,7 +2479,7 @@ end
 local function SettlementAuthority()
 	local W, T = ns.Watch, ns.Treasury
 	local keeper = type(T) == "table" and type(T.RealKeeper) == "function" and T.RealKeeper() == true
-	local council = ns.IsHighCouncillor and ns.IsHighCouncillor(ns.me) == true
+	local council = ns.IsOwnHighCouncillor and ns.IsOwnHighCouncillor() == true
 	return keeper or council or (type(W) == "table" and type(W.CanManage) == "function" and W.CanManage() == true)
 end
 

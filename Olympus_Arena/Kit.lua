@@ -12,6 +12,32 @@ local L = ns.L
 local Kit = {}
 ArenaUI.Kit = Kit
 
+-- Wrap a trusted Arena builder/redraw, including its early returns. Preserve the original
+-- error for the caller's SafeCall after restoring the bridge's nesting balance.
+function Kit.LayoutPass(id, draw, ...)
+	local studio = ns.LayoutStudio
+	if not studio or not id then return draw(...) end
+	studio.BeforeLayout(id)
+	local ok, value = pcall(draw, ...)
+	studio.AfterLayout(id)
+	if not ok then error(value, 0) end
+	return value
+end
+
+-- All callers supply constant widget names or internal pane keys. Never use player captions.
+local function BindLayoutChild(parent, object, key, label)
+	local studio = ns.LayoutStudio
+	if not studio then return end
+	local parentId = studio.IdOf(parent)
+	if not parentId then return end
+	local id = parentId .. "." .. key
+	studio.Bind(id, object, { parentId = parentId, label = label })
+	object.layoutStudioRootId = rawget(parent, "layoutStudioRootId") or parentId
+	object.layoutStudioId = id
+	return id
+end
+Kit.BindLayoutChild = BindLayoutChild
+
 -- The screens read every package's view models through the core's one adapter (ArenaHome.Data),
 -- which the solo simulation swaps for its sample data while it runs.
 ArenaUI.Data = ns.ArenaHome.Data
@@ -337,6 +363,10 @@ function Kit.PhotoStage(on, stop)
 				ns.SafeCall("photo stage stop", fn)
 			end)
 			stage:Hide()
+			if ns.LayoutStudio then
+				ns.LayoutStudio.Bind("window.OlympusPhotoBackdrop.background", t, { parentId = "window.OlympusPhotoBackdrop", label = "Backdrop" })
+				ns.LayoutStudio.Root("window.OlympusPhotoBackdrop", stage, "Photo backdrop")
+			end
 		end
 		stageStop = stop
 		stage:Show()
@@ -367,11 +397,8 @@ Kit.popups = popups
 -- place instead of centring over the arena window), stack = true (may open over another: the
 -- chat panel, the rules' yes a committing click waits on) }. Movable, clamped, on the escape
 -- list with mouse and keyboard only.
-function Kit.Frame(name, w, h, opts)
-	opts = opts or {}
-	-- (1.1.5: every window in the Olympus window's bronze metal, ns.Window; the parchment inside it,
-	-- the title in its title bar; its X and the escape list this pop-up's own, as before.)
-	local f = ns.Window(name, UIParent, { inset = false, close = false, escape = false })
+local function ConfigurePopup(f, name, w, h, opts)
+	local studioId = ns.LayoutStudio and ns.LayoutStudio.IdOf(f)
 	f:SetSize(w, h)
 	f:SetFrameStrata(opts.strata or "DIALOG")
 	f:SetToplevel(true)
@@ -395,7 +422,7 @@ function Kit.Frame(name, w, h, opts)
 		f.close:SetPoint("TOPRIGHT", -4, -4)
 		f.close:SetScript("OnClick", function() f:Hide() end)
 	end
-	f:SetScript("OnShow", function(self)
+	local function ShowPopup(self)
 		ns.EscapeCloses(name)
 		-- One at a time: the others close (a stacking one stays and closes none).
 		if not opts.stack then
@@ -412,10 +439,20 @@ function Kit.Frame(name, w, h, opts)
 		Kit.FadeIn(self)
 		local fn = rawget(self, "onShow")
 		if fn then ns.SafeCall("arena pop-up", fn, self) end
+	end
+	f:SetScript("OnShow", function(self)
+		if studioId then return Kit.LayoutPass(studioId, ShowPopup, self) end
+		ShowPopup(self)
 	end)
 	f:Hide()
 	ns.EscapeCloses(name)
 	return f
+end
+
+function Kit.Frame(name, w, h, opts)
+	local f = ns.Window(name, UIParent, { inset = false, close = false, escape = false })
+	local id = ns.LayoutStudio and ns.LayoutStudio.IdOf(f)
+	return Kit.LayoutPass(id, ConfigurePopup, f, name, w, h, opts or {})
 end
 
 -- A button, 24 px tall at least (the gamepad cursor's target, the design).
@@ -767,6 +804,12 @@ function Kit.List(parent, w, h, style)
 	content:SetSize(w - bar - 4, h)
 	if scroll.SetScrollChild then scroll:SetScrollChild(content) end
 	scroll.content = content
+	if ns.LayoutStudio and ns.LayoutStudio.IdOf(parent) then
+		local slot = (rawget(parent, "layoutStudioListCount") or 0) + 1
+		parent.layoutStudioListCount = slot
+		BindLayoutChild(parent, scroll, "list." .. slot, "List " .. slot)
+		BindLayoutChild(scroll, content, "content", "List rows")
+	end
 	if style == "hd" then content.style = "hd" end
 	function scroll:SetLines(lines, layout)
 		self.lines = lines

@@ -16,13 +16,17 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install LuaJIT and Python's cryptography
+      - name: Install LuaJIT and Python check dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends luajit python3-cryptography
+          sudo apt-get install --yes --no-install-recommends luajit python3-cryptography python3-pil
 
       - name: Verify check script failure handling
         run: bash tests/check-scripts.sh
 
       - name: Run repository checks
+        # The full suite retains more than 128 MiB between cases. Avoid a forced
+        # full collection after every case; keep the interpreter and all tests.
+        env:
+          OLYMPUS_TEST_GC_MB: '512'
         run: bash scripts/check.sh

@@ -33,6 +33,54 @@ local HD_DEFAULT_H = 426            -- CommunitiesFrame.xml
 local main                          -- the window in use: frames.old or frames.hd
 local frames = {}                   -- style -> window, each created on first use
 local personFrames = {}             -- style -> person details panel (created on first use, further below)
+
+-- Only our native windows participate in the optional local layout editor. Labels are
+-- structural keys, never the player/guild text currently drawn by a widget.
+local function StudioRoot(f)
+	return f and ("main." .. f.style)
+end
+local function StudioRegister(f)
+	local studio = ns.LayoutStudio
+	if not studio or f.layoutStudioRegistered then return end
+	f.layoutStudioRegistered = true
+	local root = StudioRoot(f)
+	studio.Root(root, f, "Olympus " .. f.style)
+	for _, key in ipairs({ "total", "sub", "people", "headerHover", "colHeader", "scroll", "listBox",
+		"detail", "detailTitle", "detailText", "pageHelp", "helpButton", "viewAs", "CloseButton", "TitleText" }) do
+		local object = f[key]
+		if type(object) == "table" or type(object) == "userdata" then
+			studio.Bind(root .. "." .. key, object, { parentId = root, label = key })
+		end
+	end
+	-- These are fixed physical slots, like list row slots. Their captions and actions
+	-- change with the page, while the reusable visual widgets keep their identities.
+	for _, key in ipairs({ "buttons", "detailButtons" }) do
+		for i, object in ipairs(f[key] or {}) do
+			studio.Bind(root .. "." .. key .. "." .. i, object, { parentId = root, label = key .. " slot " .. i })
+		end
+	end
+	for i, object in ipairs(f.colHeader and f.colHeader.buttons or {}) do
+		studio.Bind(root .. ".colHeader.column." .. i, object, { parentId = root .. ".colHeader", label = "Column header " .. i })
+	end
+	for _, tab in ipairs(f.tabs or {}) do
+		if type(tab.key) == "string" and f.views[tab.key] then
+			studio.Bind(root .. ".tab." .. tab.key, tab, { parentId = root, label = "Tab: " .. tab.key })
+		end
+	end
+	for key, view in pairs(f.views or {}) do
+		view.layoutStudioId, view.layoutStudioRootId = root .. ".view." .. key, root
+		studio.Bind(view.layoutStudioId, view, { parentId = root, label = "Page: " .. key })
+	end
+end
+local function StudioBefore(f)
+	if ns.LayoutStudio and f then ns.LayoutStudio.BeforeLayout(StudioRoot(f)) end
+end
+local function StudioAfter(f)
+	if ns.LayoutStudio and f then
+		StudioRegister(f)
+		ns.LayoutStudio.AfterLayout(StudioRoot(f))
+	end
+end
 local playerProfile, playerReturn   -- the full-window person page, and the list page it returns to
 local playerTrail = {}              -- the person pages Back goes through first, oldest first: { person, scroll }
 
@@ -200,6 +248,7 @@ local function DecreeButton(key, kind)
 		tooltip = function(tt)
 			tt:AddLine(ns.Decree.ButtonLabel(kind), 1, 0.82, 0)
 			tt:AddLine(ns.Decree.ButtonTip(kind), 1, 1, 1, true)
+			if kind == "ROYAL" and ns.Decree.CanSend(kind) then tt:AddLine(L.COUNCIL_POST_HINT, 1, 1, 1, true) end
 		end }
 end
 
@@ -388,7 +437,7 @@ table.insert(DETAIL_BUTTONS.realm, { "COUNCIL_ASK_BTN", function() ns.ShowDialog
 function UI.OpenIconPicker()
 	local PE = ns.ProfileEdit
 	if type(PE) == "table" and not PE.missing and type(PE.Open) == "function" then
-		if not ns.IsHighCouncillor(ns.me) then
+		if not ns.IsOwnHighCouncillor() then
 			ns.Print(L.COUNCIL_ICON_ONLY)
 			return false
 		end
@@ -397,7 +446,7 @@ function UI.OpenIconPicker()
 	return ns.Workshop.ShowIconPicker()
 end
 table.insert(DETAIL_BUTTONS.realm, { "COUNCIL_ICON_BTN", function() UI.OpenIconPicker() end,
-	shown = function() return ns.IsHighCouncillor(ns.me) end })
+	shown = function() return ns.IsOwnHighCouncillor() end })
 -- 1.1 (Fern's #28): an officer keeps the gear of the player he targets, in range (Inspect.lua).
 table.insert(DETAIL_BUTTONS.heraldry, 1, { "GEAR_BTN", function() ns.Inspect.InspectGear() end,
 	shown = function() return ns.IsMember() and ns.Roster.IsOfficer() end })
@@ -953,6 +1002,9 @@ end
 local function CreateAPISurfacePage(f, surface)
 	f.apiSurfaceViews = f.apiSurfaceViews or {}
 	local page = CreateFrame("Frame", nil, f)
+	-- The client receives this actual frame in its build callback; it and its descendants
+	-- belong to that client, even though Olympus supplies the surrounding window.
+	if ns.LayoutStudio then ns.LayoutStudio.Exclude(page) end
 	local g = GEOMETRY[f.style]
 	page:SetPoint("TOPLEFT", f, "TOPLEFT", g.box.left, g.box.topNoCols or g.box.top)
 	page:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", g.box.right, g.buttons.y)
@@ -1294,6 +1346,7 @@ local function CreateMain(style)
 		self:StopMovingOrSizing()
 		self.docked = false
 		self.movedByPlayer = true -- where the player puts it, it stays
+		if self.tab == "census" then UI.RefreshSoon() end
 	end)
 	f:Hide()
 	ns.EscapeCloses(f:GetName())
@@ -1554,8 +1607,10 @@ local function CreateMain(style)
 	f:SetScript("OnSizeChanged", function(self)
 		if self ~= main then return end
 		UI.Layout()
-		if UI.OwnProfileShown() then UI.RefreshSoon() end
+		if UI.OwnProfileShown() or self.tab == "census" then UI.RefreshSoon() end
 	end)
+	StudioRegister(f)
+	if ns.LayoutStudio then ns.LayoutStudio.AfterLayout(StudioRoot(f)) end
 	return f
 end
 
@@ -1918,6 +1973,21 @@ function UI.Layout()
 				b:Hide()
 			end
 		end
+	end
+end
+
+-- Match the renderer's finally boundary: an existing native layout error must not
+-- leave an edited window permanently inside an unfinished layout pass.
+do
+	local Layout = UI.Layout
+	function UI.Layout()
+		local target = main
+		if not target then return end
+		StudioBefore(target)
+		local ok, result = pcall(Layout)
+		StudioAfter(target)
+		if not ok then error(result, 0) end
+		return result
 	end
 end
 
@@ -2529,6 +2599,7 @@ end
 
 function UI.Refresh()
 	if not main or not main:IsShown() then return end
+	StudioBefore(main)
 	UI.lastRedraw = GetTime()
 	local started = Clock()
 	ns.SafeCall("ui refresh", function()
@@ -2602,6 +2673,7 @@ function UI.Refresh()
 			local selected = TAB_BY_KEY[main.tab]
 			if not selected then return ShowTab("census") end
 			if selected.apiSurface then
+				if ns.CouncilBulletin then ns.CouncilBulletin.Refresh(main, false) end
 				local surfaceShown = LayoutAvailableTabs()
 				if surfaceShown[selected.key] ~= true then return ShowTab("census") end
 				SetButtons(main.buttons, nil)
@@ -2666,6 +2738,11 @@ function UI.Refresh()
 				end
 			end
 		end
+		if ns.CouncilBulletin then
+			local open = ns.CouncilBulletin.Refresh(main, main.tab == "census" and not locked and not playerProfile
+				and not recruitment and not CensusStatsShown())
+			if open then table.insert(lines, math.min(2, #lines + 1), open) end
+		end
 		-- 1.2: the author's View as says in the header that what shows is a role's preview.
 		SetParchment(not locked and not playerProfile and (main.tab == "throne"
 			or main.tab == "realm" and ns.Views.PageParchment and ns.Views.PageParchment() == true))
@@ -2723,6 +2800,20 @@ function UI.Refresh()
 	end)
 	local finished = started and Clock()
 	if finished then UI.lastCost = math.max(0, (finished - started) / 1000) end
+	StudioAfter(main)
+end
+
+-- A designer's explicit navigation uses the same real-character rules as the native
+-- rail. It cannot select a third-party page or turn a View-as preview into authority.
+function UI.OpenLayoutSurface(key)
+	if not ns.Gate.Allowed("layout-studio") then return false, "gamepad" end
+	if type(key) ~= "string" then return false, "surface" end
+	local definition = TAB_BY_KEY[key]
+	if not definition or definition.apiSurface then return false, "surface" end
+	local locked = UI.Locked()
+	if locked and key ~= "census" then return false, "unavailable" end
+	if TabRules(locked, nil)[key] == false then return false, "access" end
+	return UI.SelectTab(key)
 end
 
 -- Glued to the right of `host`, past its side tabs when it shows them (UI.DockOffset).
@@ -3376,12 +3467,15 @@ ns.On("DECREES_CHANGED", function() UI.RefreshSoon() end)
 -- The King's calls show on the Throne, the roll call in the Realm, the inspection in the Tabards
 -- (The Watch's, 1.2); since 1.1.5 the Agenda's current event shows in the King's week on top of
 -- the Decrees tab.
+local function BulletinShowing()
+	return main.tab == "census" and main.councilBulletin and main.councilBulletin:IsShown()
+end
 ns.On("THRONE_CHANGED", function()
-	if main and (main.tab == "throne" or main.tab == "realm" or ViewOf(main.tab) == "heraldry" or main.tab == "decrees") then UI.RefreshSoon() end
+	if main and (main.tab == "throne" or main.tab == "realm" or ViewOf(main.tab) == "heraldry" or main.tab == "decrees" or BulletinShowing()) then UI.RefreshSoon() end
 end)
 -- 1.1.5: the King's week (Week.lua, whose changes fire the Board's event) tops the Decrees tab too:
 -- an entry heard or taken off, a sheet's counts, our own signup. The Board redraws itself (Board.lua).
-ns.On("BOARD_CHANGED", function() if main and main.tab == "decrees" then UI.RefreshSoon() end end)
+ns.On("BOARD_CHANGED", function() if main and (main.tab == "decrees" or BulletinShowing()) then UI.RefreshSoon() end end)
 ns.On("VOX_CHANGED", function() if main and main.tab == "vox" then UI.RefreshSoon() end end)
 -- The Treasurer's book and report: his tab, the King's Throne, the Realm's line under him.
 ns.On("TREASURY_CHANGED", function()

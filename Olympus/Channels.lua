@@ -274,7 +274,7 @@ end
 function Channels.OtherFamily(sender)
 	if ns.IsSecret(sender) then return nil end
 	if not ns.splitNames or type(sender) ~= "string" then return false end
-	local here = ns.ForeverFamily(ns.realm)
+	local here = (ns.ForeverFamily(ns.realm) or ns.OwnForeverFamily())
 	local other = ns.ForeverFamily(ns.RealmOf(ns.FullName(sender)))
 	return here ~= nil and other ~= nil and here ~= other
 end
@@ -1718,7 +1718,7 @@ local function Person(sender)
 	if realm == ns.realm then return base end
 	local family = ns.ForeverFamily and ns.ForeverFamily(realm)
 	if family then
-		return family == ns.ForeverFamily(ns.realm) and base or (base .. "-" .. family)
+		return family == (ns.ForeverFamily(ns.realm) or ns.OwnForeverFamily()) and base or (base .. "-" .. family)
 	end
 	return sender
 end
@@ -1888,7 +1888,9 @@ function Channels.Receive(dist, sender, text, now, checked)
 		local membership, relay = ns.FederationMembership, ns.Relay
 		if not checked and membership and m.tier == "A" and not Ignored(sender)
 			and (not relay or not relay.HopTrusted or relay.HopTrusted()) then
-			membership.Request(sender, m.guild, function() Channels.Receive(dist, sender, text, nil, true) end)
+			-- Preserve arrival time: a delayed proof must not turn spaced legitimate
+			-- lines into a new same-tick flood. Duplicate relay copies share one hold.
+			membership.Request(sender, m.guild, function() Channels.Receive(dist, sender, text, now, true) end, text)
 		end
 		return false, "federation"
 	end
@@ -2039,7 +2041,7 @@ local function MyPin()
 	local K = ns.King
 	local WC = ns.WatchChat
 	if WC and WC.Barred and WC.Barred("powers") then return nil end -- (1.1.6: sanctioned)
-	if K and K.IsKing and K.IsKing() and ns.IsKingCharacter(ns.me) then return Channels.PIN_KING, GetGuildInfo("player"), "CHANNEL" end
+	if K and K.IsKing and K.IsKing() and ns.IsOwnKingCharacter() then return Channels.PIN_KING, GetGuildInfo("player"), "CHANNEL" end
 	if K and ((K.IsSteward and K.IsSteward()) or (K.IsHand and K.IsHand())) then return Channels.PIN_CROWN, ns.KingGuildName(), "CHANNEL" end
 	if ns.IsMember() and ns.Roster.MyRank() == 0 and Channels.MyLevel() >= TIERS.L.level then return Channels.PIN_LORD, GetGuildInfo("player"), "GUILD" end
 	return nil

@@ -85,6 +85,12 @@ local announced = { t = -math.huge }
 -- (on a seed)
 local seedJobs, seedBusy = {}, false
 
+-- Older relay modules expose only the name-based probe for a known raw realm.
+local function OwnRelay(own, byName)
+	if type(own) == "function" then return own() end
+	return ns.realm ~= "?" and type(byName) == "function" and byName(ns.me)
+end
+
 local function Now() return ns.Now() end
 local function Short(name) return type(name) == "string" and (ns.ShortName(name) or "") or "" end
 local function Key(name) return Short(name):lower() end
@@ -175,7 +181,7 @@ function RelayTree.Reads(name, letter)
 	return now >= e.t and now - e.t < ns.Relay.PRESENT_FOR and e.f:find(letter, 1, true) ~= nil
 end
 function RelayTree.HandleRZ(dist, sender, text)
-	if dist ~= "WHISPER" or not On() or not ns.Relay.IsRelay(ns.me) then return false end
+	if dist ~= "WHISPER" or not On() or not OwnRelay(ns.Relay.IsOwnRelay, ns.Relay.IsRelay) then return false end
 	local letters = tostring(text):match("^RZ~1~(%l+)$")
 	if not letters or #letters > RelayTree.READS_MAX then
 		stats.bad = stats.bad + 1
@@ -200,7 +206,7 @@ end
 
 -- (We are a relay.) A registrant's word that it takes a tree, or completed one.
 function RelayTree.HandleRC(dist, sender, text)
-	if dist ~= "WHISPER" or not On() or not ns.Relay.IsRelay(ns.me) then return false end
+	if dist ~= "WHISPER" or not On() or not OwnRelay(ns.Relay.IsOwnRelay, ns.Relay.IsRelay) then return false end
 	local what = tostring(text):match("^RC~1~([%-%x]+)$")
 	if not what or (what ~= "-" and not what:match("^%x%x%x%x%x%x%x%x$")) then
 		stats.bad = stats.bad + 1
@@ -271,7 +277,7 @@ end
 local function Trusted()
 	local D, Relay = ns.Data, ns.Relay
 	return type(D) == "table" and type(D.CensusTrusted) == "function" and D.CensusTrusted(ns.me) == true
-		and type(Relay.IsSignedRelay) == "function" and Relay.IsSignedRelay(ns.me) == true
+		and type(Relay.IsSignedRelay) == "function" and OwnRelay(Relay.IsOwnSignedRelay, Relay.IsSignedRelay) == true
 end
 local function RNText(tid, n, hash, src, serve)
 	return ("RN~1~%s~%d~%s~%s~%s"):format(tid, n, hash, src, serve)
@@ -803,7 +809,7 @@ function RelayTree.HandleRQ(dist, sender, text)
 	end
 	tid = tid:lower()
 	local now = Now()
-	if ns.Relay.IsRelay(ns.me) then
+	if OwnRelay(ns.Relay.IsOwnRelay, ns.Relay.IsRelay) then
 		local round = rounds[tid]
 		if round then RelayRepair(round, sender, mask, now) end
 		return true
