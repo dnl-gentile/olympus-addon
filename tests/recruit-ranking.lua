@@ -2027,6 +2027,33 @@ test("1.6.6 recruiting outbox: failure restores the earlier attempt and never er
 	eq(Outbox(witness), 1, "a refusal retains the report for another keeper")
 end)
 
+test("1.6.6 recruiting outbox: delayed failures never restore another failed attempt in either callback order", function()
+	for _, order in ipairs({ { 1, 2 }, { 2, 1 } }) do
+		local w, _, witness = RefusedReportWorld()
+		local callbacks = {}
+		witness.c.Comm.Whisper = function(_, text, _, _, _, done)
+			if not text:match("^NE~1~w~") then return false end
+			callbacks[#callbacks + 1] = done
+			return true -- Both local jobs are admitted before either completion is known.
+		end
+		Recruit(w, World.GUILD, "Ivo Plain", "New Guy", 1)
+		w:ReadLog(witness)
+		local report = witness.c.rdb.recruits.out[1]
+		w:As(witness, witness.RR.Receive, "WHISPER", A1, "NE~1~l~" .. report.h)
+		w.clock = w.clock + witness.RR.RESEND_GAP + 1
+		w:Presence()
+		eq(w:As(witness, witness.RR.Flush), 1)
+		eq(#callbacks, 2)
+		eq(report.to[Key(A1)].n, 2)
+		for _, i in ipairs(order) do w:As(witness, callbacks[i], false, "expired") end
+		eq(report.to[Key(A1)], nil, "neither failed job may leave an attempt or cooldown")
+		eq(Outbox(witness), 1, "local failures never acknowledge the report")
+		eq(w:As(witness, witness.RR.Flush), 1, "the same login can retry now")
+		eq(#callbacks, 3)
+		eq(report.to[Key(A1)].n, 1, "only the new admitted job spends a try")
+	end
+end)
+
 -- Review of the 1.5.9 release (B5): a stay word (NE y) was taken from any witness a keeper could vouch for,
 -- the first "still in" won for good, and the keeper of that guild could not undo it: a plain guildmate of a
 -- keeper, or a census-named officer, could add 5 points to any recruit of his guild who had left. A keeper of

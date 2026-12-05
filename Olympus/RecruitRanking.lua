@@ -333,6 +333,10 @@ end
 -- Reports to the keepers (an outbox while none takes them)
 ---------------------------------------------------------------------------
 
+-- Local completions can arrive out of order. Keep failed ancestry only while an attempt is
+-- still referenced by the outbox or a queued callback, never in SavedVariables.
+local failedAttempts = setmetatable({}, { __mode = "k" })
+
 -- (Review of the 1.5.9 release: one per text and character. The same pair seen by an inviter's alt as a
 -- witness and by the inviter himself is one text, each its own report.)
 local function Queue(text)
@@ -390,7 +394,12 @@ function RR.Flush()
 					-- completion must not undo a newer try or a keeper's refusal; enqueue/send
 					-- success still leaves the report pending until the keeper's actual receipt.
 					local function Done(ok)
-						if not ok and o.to[k.key] == attempt then o.to[k.key] = s end
+						if ok then return end
+						failedAttempts[attempt] = s or false
+						if o.to[k.key] ~= attempt then return end
+						local previous = s
+						while previous and failedAttempts[previous] ~= nil do previous = failedAttempts[previous] or nil end
+						o.to[k.key] = previous
 					end
 					if ns.Comm.Whisper(k.name, o.text, nil, false, false, Done, { owner = RR }) then
 						sent, stats.sent = sent + 1, stats.sent + 1
