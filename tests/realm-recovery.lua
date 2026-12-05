@@ -22,7 +22,7 @@ local function Client(saved)
 	env.UnitFactionGroup = function() return state.faction or "Alliance" end
 	env.IsInGuild = function() return true end
 	env.GetGuildInfo = function() return "Olympus Ember", "Member", 3 end
-	env.SlashCmdList = {}
+	env.SlashCmdList, env.StaticPopupDialogs = {}, {}
 	env.CreateFrame = function()
 		local f = { events = {}, scripts = {} }
 		function f:RegisterEvent(event)
@@ -436,5 +436,69 @@ test("realm recovery own scope: one rules timer tracks shipped titles and late n
 		c.first, c.second = "Other", "Person"; ns.me = ns.PlayerName()
 		c.now = c.now + ns.Relay.RULES_EVERY; tick[1]()
 		eq(asks, 2); eq(copies, 2, "no rules privileges after local role is gone")
+	end
+end)
+
+test("realm recovery own census: native RP publication uses first-hand observations and preserves peer trust", function()
+	local rp, pvp = "ForeverRP", "ForeverRPPvP"
+	local text = "HT1~17~ForeverRP~0~^author^Alliance^Lida Fenn-CAMWOWUS1Realm10RP"
+	local c = Client({ realms = { [rp] = { councilTitles = { at = 17, realm = rp, depts = {}, blob = text .. "~ab" } } } })
+	local ns = c.ns
+	c.guid = "Player-6928-00000001"
+	ns.Sign = { Verify = function(bytes, sig) return bytes == text and sig == "ab" end }
+	c:Emit("ADDON_LOADED", "Olympus"); c:Emit("PLAYER_LOGIN")
+	ns.Codec, ns.Who = host.Codec, { Listen = function() end }
+	local payload, permit
+	ns.Comm = { loginAt = c.now - 5, Handle = function() end, SendChunked = function(word, _, _, _, opts)
+		payload, permit = word, opts.permit
+		return true
+	end }
+	ns.PlayerMenu = { Add = function() end }
+	setfenv(assert(loadfile(ROOT .. "Olympus/Workshop.lua")), c.env)("Olympus", ns)
+	c.env.GetServerTime = function() return c.now end
+	ns.AccordAccepted = function() return true end
+	setfenv(assert(loadfile(ROOT .. "Olympus/Data.lua")), c.env)("Olympus", ns)
+	local D = ns.Data
+	local mine = { guild = "Olympus Ember", total = 43, online = 7, zones = {} }
+	D.SetLocal(mine)
+	local foreign = { total = 82, online = 8, t = c.now, fh = true, from = "CAMWOWUS2Realm10RPPvP",
+		reporterFull = "Other Reader-CAMWOWUS2Realm10RPPvP" }
+	local forwarded = { total = 60, online = 4, t = c.now, from = "CAMWOWUS1Realm10RP" }
+	ns.rdb.guilds["Olympus Foreign"], ns.rdb.guilds["Olympus Forwarded"] = foreign, forwarded
+	eq(D.CaptureGlobalCensus(), 1, "only the native author's own roster is captured")
+	eq(D.CensusTrusted(ns.me), false, "a bare peer cannot borrow local authority")
+	eq(D.CensusTrusted("Lida Fenn-CAMWOWUS2Realm10RPPvP"), false)
+	local received = ("CX~2~S~%d~ForeverRPPvP~Alliance~Olympus Unproven,82,8,0,%d"):format(c.now, c.now)
+	D.ReceiveGroupDetails(ns.me, received)
+	D.ReceiveGroupDetails("Lida Fenn-CAMWOWUS2Realm10RPPvP", received)
+	eq(#D.GroupGuilds(pvp, "Alliance"), 0, "neither peer can publish a family capsule as this author")
+	ns.rdb.censusGlobal.retained = { name = "Olympus Retained", scope = rp, observed = c.now, total = 12, online = 1, avg10 = 20 }
+	eq(D.SendGlobalCensus(), true)
+	assert(payload:find("~ForeverRP~Alliance~Olympus Ember,43,7,", 1, true), payload)
+	for _, name in ipairs({ "Foreign", "Forwarded", "Retained" }) do eq(payload:find(name, 1, true), nil) end
+	eq(permit(nil, "census-global", "CHANNEL"), true)
+	local rows = { { name = mine.guild, g = mine, counted = true }, { name = "Olympus Foreign", g = foreign, counted = true },
+		{ name = "Olympus Forwarded", g = forwarded, counted = true } }
+	eq(D.CaptureGroupDetails({ guilds = rows }, c.now), true)
+	local capsule = ns.db.groupDetails["Alliance|" .. rp]
+	eq(capsule.rows["olympus ember"].total, 43); eq(capsule.rows["olympus foreign"], nil)
+	eq(capsule.rows["olympus forwarded"], nil)
+	local otherText = "HT1~18~ForeverRPPvP~0~^author^Alliance^Lida Fenn-CAMWOWUS2Realm10RPPvP"
+		.. ";^king^Alliance^Crown Fenn-CAMWOWUS2Realm10RPPvP"
+	local council = "HS1~18~ForeverRPPvP~Council Fenn"
+	ns.db.realms[pvp] = { councilTitles = { at = 18, realm = pvp, depts = {}, blob = otherText .. "~ab" } }
+	ns.db.realms[pvp].council = { at = 18, realm = pvp, names = {}, blob = council .. "~ab" }
+	ns.Sign.Verify = function(bytes, sig) return (bytes == otherText or bytes == council) and sig == "ab" end
+	c.guid = "Player-6936-00000001"; c:Emit("UNIT_NAME_UPDATE", "player")
+	eq(ns.group, pvp); eq(D.SayGroupDetails(), true)
+	assert(payload:find("~ForeverRP~Alliance~Olympus Ember,43,7,", 1, true), payload)
+	c.first = "Ordinary"; ns.me = ns.PlayerName()
+	eq(permit(nil, "census-group-details", "CHANNEL"), false, "role lost before the capsule leaves")
+	eq(D.SayGroupDetails(), false); eq(D.CaptureGlobalCensus(), 0)
+	for i, first in ipairs({ "Crown", "Council" }) do
+		c.first = first; ns.me = ns.PlayerName()
+		D.SetLocal({ guild = "Olympus Ember", total = 50 + i, online = 8, zones = {} })
+		eq(D.CaptureGlobalCensus(), 1, "signed " .. first .. " can publish the current roster")
+		eq(D.SayGroupDetails(), false, "the author's capsule stays private to its publisher")
 	end
 end)
