@@ -23,7 +23,9 @@ local ADDON, ns = ...
 -- than a member's word: a provisional relay forwards no other origin's word but its peers' snapshots
 -- and the author's signed looks (QA, which prove themselves).
 --
---   RE~1~P                       registrant -> candidate: will you serve?
+--   RE~1~P                       ask a signed-list or recent census reporter candidate
+--   RE~2~P                       ask a native-only candidate; 1.6.5 and earlier ignore this word
+-- Both questions use the usual Y/N answers. Native discovery never retries a silent peer with v1.
 --   RE~1~Y~<serving>             candidate -> registrant: yes (how many guilds it serves)
 --   RE~1~N[~<signed relay>]      candidate -> registrant: no (and a signed relay it reached, to ping)
 --   RE~1~Z[~<signed relay>]      provisional relay -> its registrants and peers: a signed relay answered
@@ -483,7 +485,21 @@ local function Ask(name, now)
 	ns.Relay.Quiet(a.name)
 	if full then probes = probes + 1 end
 	local window = probeWindow
-	ns.Comm.Whisper(a.name, "RE~1~P", "relay elect " .. key, true, false, function(sent, why)
+	-- An old quiet client answers v1 with a refusal. Every newly discovered address uses
+	-- v2, including one whose guild hello predates quiet mode. A saved list and the census
+	-- reporters selected before NativeCandidates retain their original v1 route.
+	local probe = "RE~1~P"
+	if full then
+		probe = "RE~2~P"
+		local list = Stored(now)
+		for _, listed in ipairs(list and list.names or {}) do
+			if type(listed) == "string" and Lower(Address(listed)) == Lower(a.name) then
+				probe = "RE~1~P"
+				break
+			end
+		end
+	end
+	ns.Comm.Whisper(a.name, probe, "relay elect " .. key, true, false, function(sent, why)
 		if answers[key] ~= a then return end
 		if not sent and why == 12 then -- Blizzard reports the target offline.
 			a.kind, a.at, cache.at = "none", Now(), -math.huge
@@ -950,6 +966,7 @@ function F.Handle(dist, sender, text)
 	local R = ns.Relay
 	if type(R) ~= "table" or not R.On() or type(sender) ~= "string" then return false end
 	local kind, rest = tostring(text):match("^RE~1~(%u)~?(.*)$")
+	if text == "RE~2~P" then kind = "P" end
 	if not kind then return false end
 	local now = Now()
 	if kind == "L" then return dist == "CHANNEL" and TakeList(sender, rest, now) end

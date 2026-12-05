@@ -86,7 +86,8 @@ local function World(fn)
 		end
 		W.As(n, function()
 			-- (A base without RelayFallback.lua fails here.)
-			assert(loadfile(ADDON .. "RelayFallback.lua"), "Olympus/RelayFallback.lua")("Olympus", c)
+			local path = opts.oldFallback and (ADDON .. "../tests/fixtures/relay-fallback-1.6.5.lua") or (ADDON .. "RelayFallback.lua")
+			assert(loadfile(path))("Olympus", c)
 			c.Relay.Reset()
 			c.Comm.JoinChannel()
 		end)
@@ -1251,8 +1252,8 @@ test("cold provisional: native guild hellos identify one seat per guild; foreign
 		local elected = W.As(n, n.c.RelayFallback.Elected)
 		eq(#elected, 1, "one guild, one native seat")
 		eq(n.c.Relay.IsSignedRelay(elected[1]), false)
-		eq(#W.Sent(n, "RE~1~P", "Outside"), 0)
-		eq(#W.Sent(n, "RE~1~P", "Unknownplayer"), 0)
+		eq(#W.Sent(n, "RE~", "Outside"), 0)
+		eq(#W.Sent(n, "RE~", "Unknownplayer"), 0)
 		n.c.realm, n.c.me = "?", n.name
 		W.As(n, n.c.Comm.RealmChanged)
 		eq(#W.As(n, n.c.RelayFallback.Candidates), 0, "unknown realm does not reuse native seats")
@@ -1272,7 +1273,7 @@ test("cold provisional: an unavailable guild representative rotates, partitions 
 		local other = top == first.name and alt or first
 		W.connected = function(a, b) return a.name ~= top and b.name ~= top end
 		W.Advance(1)
-		eq(#W.Sent(n, "RE~1~P", top), 1)
+		eq(#W.Sent(n, "RE~2~P", top), 1)
 		eq(n.c.RelayFallback.IsElected(top), false, "a native sighting alone cannot elect")
 		W.Advance(n.c.Relay.PING_WAIT + 2, 1)
 		eq(n.c.RelayFallback.IsElected(other.c.me), true, "the next member of that guild is reachable")
@@ -1305,14 +1306,14 @@ test("cold provisional: busy queue and a throttled send cannot mark a reachable 
 		local send = n.chat.SendAddonMessage
 		local endThrottle = W.now + n.c.Relay.PING_WAIT + 3
 		n.chat.SendAddonMessage = function(prefix, msg, ...)
-			if msg == "RE~1~P" and W.now < endThrottle then return 3 end
+			if msg == "RE~2~P" and W.now < endThrottle then return 3 end
 			return send(prefix, msg, ...)
 		end
 		W.Advance(n.c.Relay.PING_WAIT + 2, 1)
 		eq(W.As(n, F.Stats).none, 0, "no reply timer runs while the wire is throttled")
 		W.Advance(40, 1)
 		eq(W.As(n, F.IsElected, peer.c.me), true)
-		eq(#W.Sent(n, "RE~1~P", peer.name), 1)
+		eq(#W.Sent(n, "RE~2~P", peer.name), 1)
 		W.As(n, n.c.Relay.Reset)
 		Saw(W, n, peer.c.me, peer.guild)
 		W.As(n, F.Want)
@@ -1320,7 +1321,7 @@ test("cold provisional: busy queue and a throttled send cannot mark a reachable 
 		W.As(n, C.RealmChanged)
 		W.Flush()
 		W.Advance(n.c.Relay.PING_WAIT + 10, 1)
-		eq(#W.Sent(n, "RE~1~P", peer.name), 1, "an old scope's pending whisper was cancelled")
+		eq(#W.Sent(n, "RE~2~P", peer.name), 1, "an old scope's pending whisper was cancelled")
 		eq(W.As(n, F.Stats).none, 0)
 		eq(#W.As(n, F.Candidates), 0)
 	end)
@@ -1334,7 +1335,7 @@ test("cold provisional: a silent official relay is swept; native offline replies
 		for i = 1, 36 do Saw(W, n, "Absent" .. i .. "-" .. EU, "Olympus Away " .. i) end
 		local original, attempts = n.chat.SendAddonMessage, {}
 		n.chat.SendAddonMessage = function(prefix, msg, dist, target)
-			if msg == "RE~1~P" then attempts[#attempts + 1] = target; return 12 end
+			if msg == "RE~2~P" then attempts[#attempts + 1] = target; return 12 end
 			return original(prefix, msg, dist, target)
 		end
 		W.Advance(1)
@@ -1364,7 +1365,7 @@ test("cold provisional: two guilds in a native party elect each other with no Wh
 			local peer = n == a and b or a
 			eq(W.As(n, n.c.RelayFallback.IsElected, peer.c.me), true)
 			eq(#W.As(n, n.c.RelayFallback.Elected), 2)
-			eq(#W.Sent(n, "RE~1~P", peer.name), 1)
+			eq(#W.Sent(n, "RE~2~P", peer.name), 1)
 			eq(n.c.Relay.IsSignedRelay(peer.c.me), false)
 		end
 		eq(#W.channel, 0)
@@ -1386,8 +1387,8 @@ test("cold provisional: a native raid excludes unqualified scope, opposing facti
 			raid7 = { name = "Unknown-Unclassified", guild = "Olympus Unknown", faction = "Alliance" },
 		}
 		W.Advance(1)
-		eq(#W.Sent(n, "RE~1~P"), 1, "only the compatible federation peer received a probe")
-		eq(W.Sent(n, "RE~1~P", b.name)[1].target, b.c.me, "the other sub-realm receives its qualified whisper")
+		eq(#W.Sent(n, "RE~2~P"), 1, "only the compatible federation peer received a probe")
+		eq(W.Sent(n, "RE~2~P", b.name)[1].target, b.c.me, "the other sub-realm receives its qualified whisper")
 		eq(W.As(n, n.c.RelayFallback.IsElected, b.c.me), true)
 		eq(W.As(n, n.c.RelayFallback.IsElected, b.name .. "-" .. EU), false, "namesake on our raw realm did not answer")
 	end)
@@ -1403,8 +1404,8 @@ test("cold provisional privacy: a quiet candidate, including an official relay, 
 			Saw(W, e, p.c.me, p.guild)
 			W.As(e, e.c.RelayFallback.Want)
 			W.Flush()
-			eq(#W.Sent(e, "RE~1~P", p.name), 1)
-			eq(#W.Sent(p, "RE~1~", e.name), 0, "an unanswered native probe reveals nothing")
+			eq(#W.Sent(e, "RE~2~P", p.name), 1)
+			eq(#W.Sent(p, "RE~", e.name), 0, "an unanswered native probe reveals nothing")
 			eq(p.c.RelayFallback.Serving(), false)
 			eq(W.As(e, e.c.RelayFallback.IsElected, p.c.me), false)
 		end)
@@ -1421,14 +1422,14 @@ test("cold provisional privacy: quiet mode begun after queuing a yes or no suppr
 			p.c.QuietPresence = function() return quiet end
 			p.deliver = function(dist, sender, msg)
 				deliver(dist, sender, msg)
-				if msg == "RE~1~P" then quiet = true end
+				if msg == "RE~2~P" then quiet = true end
 			end
 			Saw(W, e, p.c.me, p.guild)
 			W.As(e, e.c.RelayFallback.Want)
 			W.Flush()
 			local stats = W.As(p, p.c.RelayFallback.Stats)
 			eq(official and stats.refusedAsks or stats.said, 1, "processed while visible")
-			eq(#W.Sent(p, "RE~1~", e.name), 0, "the already-queued answer stayed local")
+			eq(#W.Sent(p, "RE~", e.name), 0, "the already-queued answer stayed local")
 			eq(W.As(e, e.c.RelayFallback.IsElected, p.c.me), false)
 		end)
 	end
@@ -1441,7 +1442,7 @@ test("cold provisional budget: a local send failure refunds the current window's
 		local F, calls, send = e.c.RelayFallback, 0, e.chat.SendAddonMessage
 		F.NATIVE_ASKS = 1
 		e.chat.SendAddonMessage = function(prefix, msg, ...)
-			if msg == "RE~1~P" then
+			if msg == "RE~2~P" then
 				calls = calls + 1
 				if calls == 1 then return false end
 			end
@@ -1451,12 +1452,12 @@ test("cold provisional budget: a local send failure refunds the current window's
 		W.As(e, F.Want)
 		W.Flush()
 		eq(calls, 1, "the admitted job reached the local API")
-		eq(#W.Sent(e, "RE~1~P"), 0)
+		eq(#W.Sent(e, "RE~2~P"), 0)
 		W.Advance(F.TICK - 1, 1)
 		eq(calls, 1, "normal local retry delay")
 		W.Advance(2, 1)
 		eq(calls, 2, "retries before the next minute")
-		eq(#W.Sent(e, "RE~1~P", p.name), 1)
+		eq(#W.Sent(e, "RE~2~P", p.name), 1)
 		eq(W.As(e, F.IsElected, p.c.me), true)
 	end)
 end)
@@ -1476,14 +1477,71 @@ test("cold provisional budget: a delayed failure from last minute cannot refund 
 		W.As(e, F.Want)
 		local failures = 0
 		e.chat.SendAddonMessage = function(prefix, msg, dist, target)
-			if msg == "RE~1~P" and target == old.name and failures == 0 then failures = 1; return false end
+			if msg == "RE~2~P" and target == old.name and failures == 0 then failures = 1; return false end
 			return send(prefix, msg, dist, target)
 		end
 		W.Flush()
 		eq(failures, 1)
-		eq(#W.Sent(e, "RE~1~P", nextPeer.name), 1)
+		eq(#W.Sent(e, "RE~2~P", nextPeer.name), 1)
 		W.Advance(F.TICK + 1, 1)
-		eq(#W.Sent(e, "RE~1~P", old.name), 0, "the new window is still spent")
+		eq(#W.Sent(e, "RE~2~P", old.name), 0, "the new window is still spent")
+	end)
+end)
+
+-- The other client's fallback module is the unmodified 1.6.5 release (765258a4).
+test("cold provisional mixed versions: a Who or party sighting cannot reveal an old quiet client", function()
+	for _, source in ipairs({ "Who", "party" }) do
+		World(function(W)
+			local e = Cold(W, "Elector", "Olympus Oak", true)
+			local old = W.Node("Amber", "Olympus Birch", { realm = EU, oldFallback = true })
+			old.c.QuietPresence = function() return true end
+			if source == "Who" then Saw(W, e, old.c.me, old.guild)
+			else
+				e.groupCount = 2
+				e.units = { party1 = { name = old.c.me, guild = old.guild, faction = "Alliance" } }
+			end
+			W.Advance(1)
+			eq(#W.Sent(old, "", e.name), 0, source .. ": the old quiet client sent no reply")
+			eq(#W.Sent(e, "RE~2~P", old.name), 1, "the native sighting really was probed")
+			W.Advance(e.c.Relay.PING_WAIT + 5, 1)
+			eq(#W.Sent(e, "RE~1~P", old.name), 0, "silence cannot downgrade discovery to the old question")
+			eq(W.As(e, e.c.RelayFallback.IsElected, old.c.me), false)
+		end)
+	end
+end)
+
+test("cold provisional mixed versions: an old visible client on the saved list or in a recent report still answers", function()
+	for _, source in ipairs({ "list", "report" }) do
+		World(function(W)
+			local e = Cold(W, "Elector", "Olympus Oak", true)
+			local old = W.Node("Amber", "Olympus Birch", { realm = EU, oldFallback = true })
+			old.c.QuietPresence = function() return false end
+			Saw(W, e, old.c.me, old.guild)
+			if source == "list" then e.c.rdb.relayCandidates = { made = W.now, names = { old.name } }
+			else e.c.rdb.guilds[old.guild] = { t = W.now, reporterFull = old.c.me } end
+			W.Advance(1)
+			eq(#W.Sent(e, "RE~1~P", old.name), 1, source .. " uses the compatible question")
+			eq(#W.Sent(old, "RE~1~Y", e.name), 1, "the real 1.6.5 client answered")
+			eq(W.As(e, e.c.RelayFallback.IsElected, old.c.me), true)
+		end)
+	end
+end)
+
+test("cold provisional mixed versions: an old client that goes quiet after its native guild hello stays silent", function()
+	World(function(W)
+		local e = Cold(W, "Elector", "Olympus Oak", true)
+		local old = W.Node("Amber", e.guild, { realm = EU, oldFallback = true })
+		local quiet = false
+		old.c.QuietPresence = function() return quiet end
+		W.As(old, old.c.Comm.Hello, true)
+		W.Flush()
+		eq(#W.Sent(old, "H1~"), 1, "the visible client really announced itself")
+		quiet = true
+		W.Advance(1)
+		eq(#W.Sent(old, "", e.name), 0, "a retained hello must not elicit a refusal from the old quiet client")
+		eq(#W.Sent(e, "RE~2~P", old.name), 1)
+		eq(#W.Sent(e, "RE~1~P", old.name), 0)
+		eq(W.As(e, e.c.RelayFallback.IsElected, old.c.me), false)
 	end)
 end)
 

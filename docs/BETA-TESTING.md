@@ -517,3 +517,16 @@ that holds S's BattleTag (step 6), plus a named moderator's client (M) for the t
     game's own guild chat (`/g hi`) never changes that count.
 23. A character of the King's game account (once the King's own character logged in on it) and a
     councillor's client C that asks for BattleTags: C's BattleTags page never lists that character.
+
+## Provisional census relays in mixed versions
+
+With no reachable official relay, put two 1.6.6 clients from different federation guilds
+of the same faction, region and ruleset in a party. Use a fresh census without a saved
+relay list. Check that the clients elect each other and that census snapshots reach both guilds.
+
+Repeat with a 1.6.5 candidate visible only through the party, an existing Who result, or
+a recent guild hello. The 1.6.6 client sends the discovery question that 1.6.5 ignores.
+Check that a 1.6.5 candidate in quiet mode stays silent, including when it went quiet after
+its hello. Discovery from these sources requires 1.6.6 on the responding client. A visible
+1.6.5 candidate on the pre-existing signed relay candidate list or among recent census
+reporters can still be elected through that route.
