@@ -740,3 +740,49 @@ test("realm recovery late contradiction: independent native self identity remain
 		eq(c:Count("INIT"), 1); eq(c:Count("LOGIN"), 1)
 	end
 end)
+
+test("realm recovery late contradiction: a Forever guild master does not inherit the beta Crown or King", function()
+	local function Master(c)
+		c.env.GetGuildInfo = function() return "Olympus", "Guild Master", 0 end
+		c:Emit("ADDON_LOADED", "Olympus"); c:Emit("PLAYER_LOGIN")
+		c.ns.db.accord = { v = c.ns.ACCORD_VERSION, yes = true }
+		c.ns.Comm = { Handle = function() end }
+		setfenv(assert(loadfile(ROOT .. "Olympus/King.lua")), c.env)("Olympus", c.ns)
+		assert(c.ns.IsMember())
+	end
+	local c = Client()
+	c.guid = "Player-6923-00000001"
+	Master(c)
+	eq(c.ns.King.IsKing(), false); eq(c.ns.IsCrown(), false)
+	c.profileRealm = "CAMWOWEU1Realm5PvE"
+	c:Emit("UNIT_NAME_UPDATE", "player")
+	eq(c.ns.realm, "?"); eq(c.ns.group, "?")
+	eq(c.ns.King.IsKing(), false); eq(c.ns.KingIsMaster(), false); eq(c.ns.KingUnpinned(), false)
+	eq(c.ns.IsCrown(), false); eq(c.ns.IsLord(), true, "the guild's real native rank still counts")
+	c.guid, c.profileRealm = "Player-6929-00000001", ""
+	c:Emit("PLAYER_ENTERING_WORLD")
+	eq(c.ns.realm, "CAMWOWUS2Realm3PvE"); eq(c.ns.King.IsKing(), false); eq(c.ns.IsCrown(), false)
+	eq(c:Count("INIT"), 1); eq(c:Count("LOGIN"), 1)
+	local beta = Client()
+	beta.realm, beta.first, beta.second = "ClassicBetaPvP", "Asmongold", "Asmongler"
+	Master(beta)
+	eq(beta.ns.realm, "ClassicBetaPvP"); eq(beta.ns.KingIsMaster(), true)
+	eq(beta.ns.IsCrown(), true); eq(beta.ns.King.IsKing(), true)
+end)
+
+test("realm recovery late contradiction: an unresolved Forever shard cannot confer a beta treasury relay seat", function()
+	local c = Client()
+	c.first, c.second, c.guid = "Pyralis", "Ashandar", "Player-6923-00000001"
+	c:Emit("ADDON_LOADED", "Olympus"); c:Emit("PLAYER_LOGIN")
+	c.ns.Comm = { Handle = function() end, RelayPieces = function() end }
+	setfenv(assert(loadfile(ROOT .. "Olympus/Relay.lua")), c.env)("Olympus", c.ns)
+	local relay = c.ns.Relay
+	eq(relay.IsOwnRelay(), false); eq(#c.ns.TreasurerPins(), 0)
+	c.profileName, c.profileRealm = "Pyralis Ashandar", "CAMWOWEU1Realm5PvE"
+	c:Emit("UNIT_NAME_UPDATE", "player"); eq(c.ns.group, "?")
+	eq(relay.IsOwnRelay(), false); eq(relay.IsOwnSignedRelay(), false); eq(#c.ns.TreasurerPins(), 0)
+	local beta = Client()
+	beta.first, beta.second, beta.realm = "Pyralis", "Ashandar", "ClassicBetaPvP"
+	beta:Emit("ADDON_LOADED", "Olympus"); beta:Emit("PLAYER_LOGIN")
+	eq(beta.ns.TreasurerPins()[1], beta.ns.me)
+end)

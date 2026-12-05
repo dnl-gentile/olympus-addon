@@ -401,6 +401,10 @@ function ns.OwnForeverFamily()
 	end
 	return ForeverFamily(ns.realm or ns.CurrentRealm())
 end
+-- Only an identified scope can select a beta guild or treasury appointment.
+local function MissingForeverScope()
+	return ns.realm == "?" and ForeverClient() and not ns.OwnForeverFamily()
+end
 local foreverMemo = {}
 function ns.OnForever()
 	local realm = ns.realm or ns.CurrentRealm()
@@ -1356,7 +1360,7 @@ function ns.TreasurerPins()
 	-- (1.5.5, the dev: "fern's char is the treasurer, pyralis is something else") The code's pins are the
 	-- beta's Treasurer's: on Forever's live realms nobody is the Treasurer, nor a relay as him (Relay.Names),
 	-- until the signed list names one for our side.
-	if ns.OnForever() then return NO_PINS, false end
+	if ns.OnForever() or MissingForeverScope() then return NO_PINS, false end
 	local chars = type(ns.TREASURER_CHARACTERS) == "table" and ns.TREASURER_CHARACTERS or NO_PINS
 	local m = codeTreasurer
 	if not m or m.primary ~= ns.TREASURER or m.realm ~= ns.TREASURER_REALM or m.chars ~= chars or m.n ~= #chars or m.here ~= ns.realm then
@@ -1459,6 +1463,7 @@ ns.KING_GUILD = { Alliance = "olympus", Horde = "mudhutters" } -- (the Horde's: 
 ns.KING_GUILD_FOREVER = { Alliance = "olympus prime" }
 -- Our side's King's guild here, in lower case, or nil.
 function ns.KingGuildKey()
+	if MissingForeverScope() then return nil end
 	local side = ns.faction or "Alliance"
 	local forever = ns.OnForever() and ns.KING_GUILD_FOREVER[side]
 	return forever or ns.KING_GUILD[side]
@@ -1470,7 +1475,7 @@ function ns.IsKingGuild(guild)
 end
 -- (1.5.5) The King's guild's master is the King (or stands for him where none is named, ns.KingUnpinned):
 -- everywhere but Forever's live realms, where the King leads no guild and its master is only of the Crown.
-function ns.KingIsMaster() return not ns.OnForever() end
+function ns.KingIsMaster() return not ns.OnForever() and not MissingForeverScope() end
 
 -- The King himself, by his character's name, like the Treasurer: sender names are set by the
 -- server, so nobody else can speak as him, and no census vote (anyone on the channel can
