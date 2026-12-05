@@ -63139,6 +63139,11 @@ end)()
 				UnitIsUnit = function(a, b) return a == "player" and b == "player" end
 				UnitIsConnected = function(unit) return unit ~= "gone" end
 				UnitFullName = function(unit) if unit == "target" then return "Bob", "Realm" end return "Tester", "Realm" end
+				-- Bob's version is retained from his guild check-in. His current guild is outside Olympus.
+				GetGuildInfo = function(unit)
+					if unit == "target" then return "Wanderers" end
+					return "Olympus II", "Member", 3
+				end
 				w.hellos.Bob = "1.0.0"
 				r = MenuRoot()
 				hooks.MENU_UNIT_PLAYER(nil, r, { unit = "target" })

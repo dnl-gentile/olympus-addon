@@ -18,6 +18,8 @@ local function Client(fn)
 		KingArrow = { ControlLines = function() return {} end },
 		TabardsV2 = { SurfaceVisible = function() return w.published == true end, Collector = function() return nil end },
 	}, { __index = ns })
+	c.IsOwnKingCharacter = function() return c.IsKingCharacter(c.me) end
+	c.IsOwnHighCouncillor = function() return c.IsHighCouncillor(c.me) end
 	c.Now = function() return w.epoch end
 	c.Data = { ServerTime = c.Now }
 	c.FullName = function(name) return name and (name:find("-", 1, true) and name or name .. "-Realm") end

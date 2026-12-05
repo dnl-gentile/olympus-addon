@@ -1170,11 +1170,20 @@ ns.AUTHOR_REALM = "ClassicBetaPvP" -- his realm group, where only he carries tha
 -- WoW account: one key, the same on every character of it). His client signs its own looks at a realm
 -- group's census with it, and every client checks them (Data.lua's QA). Empty: nothing signed or taken.
 ns.AUTHOR_ATTEST_PK = "qkuKwc3r9As9NZIoRP19pCMdpaGC6J0EtdhwE1_dcg0"
+-- With a family-only login, a qualified peer and a qualified pin must both
+-- name this family and agree on their explicit region. Linked subrealms count.
+local function SamePinGroup(realm, pinRealm)
+	if ownScopeFamily and ns.realm == "?" then
+		return ForeverFamily(realm) == ownScopeFamily and ForeverFamily(pinRealm) == ownScopeFamily
+			and realm:match("^CAMWOW(%u%u)") == pinRealm:match("^CAMWOW(%u%u)")
+	end
+	return ns.GroupOf(realm) == ns.GroupOf(pinRealm)
+end
 -- A name of the realm group of `realm` (a name without a realm is ours). Forever's names are
 -- one across a realm group only: the same name on another group is someone else.
 local function OfGroup(name, realm)
 	local own = ns.RealmOf(ns.FullName(name)) or ns.realm or ns.CurrentRealm()
-	return ns.GroupOf(own) == ns.GroupOf(realm)
+	return SamePinGroup(own, realm)
 end
 local NO_PINS = {}
 -- (1.3.4) The pins the author's signed titles list gives our side, where it names any:
@@ -1234,14 +1243,9 @@ function ns.IsAuthorName(name)
 	if type(name) ~= "string" or name == "" then return false end
 	local realm = ns.RealmOf(ns.FullName(name))
 	if realm == nil then return false end
-	local short, group = ns.ShortName(name), nil
+	local short = ns.ShortName(name)
 	for _, a in ipairs((ns.AuthorCharacters())) do
-		if short == ns.ShortName(a) then
-			group = group or ns.GroupOf(realm)
-			local pinRealm = ns.RealmOf(a)
-			if group == ns.GroupOf(pinRealm) and (not ownScopeFamily or (group == ownScopeFamily
-				and realm:match("^CAMWOW(%u%u)") == pinRealm:match("^CAMWOW(%u%u)"))) then return true end
-		end
+		if short == ns.ShortName(a) and SamePinGroup(realm, ns.RealmOf(a)) then return true end
 	end
 	return false
 end
@@ -1302,13 +1306,10 @@ local function SignedName(kind, name)
 	local full = ns.FullName(name)
 	local realm = ns.RealmOf(full)
 	if realm == nil then return false end
-	local short, group = ns.ShortName(full):lower(), nil
+	local short = ns.ShortName(full):lower()
 	for _, side in ipairs({ "Alliance", "Horde" }) do
 		for _, n in ipairs(s[side] or NO_PINS) do
-			if short == ns.ShortName(n):lower() then
-				group = group or ns.GroupOf(realm)
-				if group == ns.GroupOf(ns.RealmOf(n)) then return true end
-			end
+			if short == ns.ShortName(n):lower() and SamePinGroup(realm, ns.RealmOf(n)) then return true end
 		end
 	end
 	return false
