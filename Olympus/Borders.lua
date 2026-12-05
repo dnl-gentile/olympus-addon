@@ -397,6 +397,7 @@ local function MasterWearsCrown(guild, rank)
 end
 Borders.MasterWearsCrown = MasterWearsCrown -- (tests)
 
+local IsMe
 local function Facts(unit)
 	if not UnitExists(unit) or not UnitIsPlayer(unit) then return nil end
 	local faction = UnitFactionGroup(unit)
@@ -410,7 +411,9 @@ local function Facts(unit)
 	f.off = NetOff(who, f.guild)
 	f.councillor = ns.IsHighCouncillor(who) == true
 	f.council = f.councillor and not ns.CouncilMasked()
-	f.dev = IsDev(who)
+	-- Family-only identity can authorize this native player, never a peer's name.
+	local W = ns.Workshop
+	f.dev = IsDev(who) or (IsMe(unit) and type(W) == "table" and type(W.IsAuthor) == "function" and W.IsAuthor() == true)
 	f.queen = type(ns.IsQueenCharacter) == "function" and ns.IsQueenCharacter(who) == true
 	f.treasurer = Dragon(who)
 	Uncover(f)
@@ -1212,7 +1215,7 @@ end
 
 -- The unit is us: our own frame, or the target or focus while it is us (by GUID; by UnitIsUnit
 -- where a GUID is hidden).
-local function IsMe(unit, guid)
+IsMe = function(unit, guid)
 	if unit == "player" then return true end
 	local mine = UnitGUID and UnitGUID("player")
 	if guid ~= nil and mine ~= nil and not Secret(mine) then return guid == mine end

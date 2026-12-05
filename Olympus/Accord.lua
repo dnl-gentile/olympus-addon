@@ -237,7 +237,7 @@ Accord.MayTell = MayTell
 -- game account once his own was seen on it (ns.db.kingAccount: an alt's letter shows nothing either).
 local function Stream()
 	if type(ns.db) == "table" and ns.db.kingAccount == true then return true end
-	return (ns.IsKingCharacter and ns.IsKingCharacter(ns.me) == true) or ns.KingsScreen() == true
+	return (ns.IsOwnKingCharacter and ns.IsOwnKingCharacter() == true) or ns.KingsScreen() == true
 end
 Accord.Stream = Stream
 
@@ -366,7 +366,7 @@ end
 function Accord.Check()
 	local a = Saved()
 	local tag = Accord.ReadTag()
-	if type(ns.db) == "table" and ns.IsKingCharacter and ns.IsKingCharacter(ns.me) == true then ns.db.kingAccount = true end
+	if type(ns.db) == "table" and ns.IsOwnKingCharacter and ns.IsOwnKingCharacter() == true then ns.db.kingAccount = true end
 	local changed = a and ns.AccordAccepted() and tag and SavedFp(a) and SavedFp(a) ~= Accord.Fp(tag) or false
 	if changed then
 		a.yes, a.why = false, "tag"
@@ -1419,7 +1419,7 @@ function Accord.OnLogin()
 	-- (A 1.2.5.1 test build's two-byte fp: its first byte kept, the other one dropped from the file.)
 	local a = Saved()
 	if a and type(a.fp) == "string" and #a.fp > 2 then a.fp = SavedFp(a) end
-	if type(ns.db) == "table" and ns.IsKingCharacter and ns.IsKingCharacter(ns.me) == true then ns.db.kingAccount = true end
+	if type(ns.db) == "table" and ns.IsOwnKingCharacter and ns.IsOwnKingCharacter() == true then ns.db.kingAccount = true end
 	Accord.Prune()
 	ns.After(Accord.GUARD_FIRST, "olympus accord guard", Accord.Guard)
 	ns.Every(Accord.GUARD_EVERY, "olympus accord guard", Accord.Guard)

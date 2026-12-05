@@ -112,11 +112,16 @@ local function ForeverClient()
 	return type(interface) == "number" and interface >= 16000 and interface < 16200
 end
 
-local function NativeString(value)
+local function SecretNative(value)
 	if type(issecretvalue) == "function" then
 		local ok, secret = pcall(issecretvalue, value)
-		if not ok or secret then return nil end
+		return not ok or secret
 	end
+	return false
+end
+
+local function NativeString(value)
+	if SecretNative(value) then return nil end
 	return type(value) == "string" and value or nil
 end
 
@@ -130,13 +135,31 @@ local function ForeverRealmName(realm)
 	return type(realm) == "string" and realm:match("^CAMWOW%u%u%d+Realm%d+%a+$") ~= nil
 end
 
+local function ForeverFamily(realm)
+	local rules = type(realm) == "string" and realm:match("^CAMWOW%u%u%d+Realm%d+(%a+)$") or nil
+	return rules and ("Forever" .. rules) or nil
+end
+-- Only a native player GUID selects a coarse mapping. A nonzero native realm ID
+-- or an existing raw observation contradicting that mapping vetoes it.
+local function ObservedFamily(id)
+	return ns.FOREVER_OWN_FAMILY_BY_ID and ns.FOREVER_OWN_FAMILY_BY_ID[id]
+end
+
+local function ConflictingId(read, id)
+	if type(read) ~= "function" then return false end
+	local ok, value = pcall(read)
+	if not ok or SecretNative(value) then return true end
+	return type(value) == "number" and value ~= 0 and value ~= id
+end
+
 local function RememberNativeRealm(id, realm)
 	local db = ns.db
 	if not id or not ForeverRealmName(realm) or type(db) ~= "table" then return end
 	if type(db.nativeRealmNames) ~= "table" then db.nativeRealmNames = {} end
 	local previous = db.nativeRealmNames[id]
 	-- A contradictory native observation cannot silently remap this server.
-	if previous == nil then db.nativeRealmNames[id] = realm
+	if ObservedFamily(id) and ForeverFamily(realm) ~= ObservedFamily(id) then db.nativeRealmNames[id] = false
+	elseif previous == nil then db.nativeRealmNames[id] = realm
 	elseif previous ~= realm then db.nativeRealmNames[id] = false end
 end
 
@@ -160,25 +183,49 @@ local function NativePlayerRealm(guid)
 end
 
 -- This realm's key, the same form the server uses in "Name-Realm" (no spaces or dashes).
-function ns.CurrentRealm()
+local function NativeIdentity()
 	local realm = NativeString(GetNormalizedRealmName and GetNormalizedRealmName())
 	if not realm or realm == "" then realm = (NativeString(GetRealmName and GetRealmName()) or ""):gsub("[%s%-]", "") end
 	if not ForeverClient() then return realm ~= "" and realm or "?" end
 	local id, guid = NativeServerId()
 	local db = ns.db
-	if realm ~= "" and realm ~= "?" then
-		RememberNativeRealm(id, realm)
-		return realm
-	end
+	local coarse = ObservedFamily(id)
 	local native
 	if type(db) == "table" and type(db.nativeRealmNames) == "table" then native = db.nativeRealmNames[id] end
+	if coarse and (ConflictingId(GetNativeRealmID, id) or ConflictingId(GetRealmID, id)
+		or native == false
+		or (native and ForeverFamily(native) ~= coarse)) then return "?" end
+	-- A currently qualified native player lookup also has to agree with any
+	-- direct realm name and older cached observation before we select a store.
+	local own
+	if coarse then
+		own = NativePlayerRealm(guid)
+		if own and (ForeverFamily(own) ~= coarse or (native and native ~= own)
+			or (realm ~= "" and realm ~= "?" and realm ~= own)) then
+			if type(db) == "table" then
+				if type(db.nativeRealmNames) ~= "table" then db.nativeRealmNames = {} end
+				db.nativeRealmNames[id] = false
+			end
+			return "?"
+		end
+	end
+	if realm ~= "" and realm ~= "?" then
+		RememberNativeRealm(id, realm)
+		if coarse and (ForeverFamily(realm) ~= coarse or (native and native ~= realm)) then return "?" end
+		return realm, coarse, coarse and guid
+	end
 	local shipped = type(ns.FOREVER_REALMS_BY_ID) == "table" and ns.FOREVER_REALMS_BY_ID[id] or nil
 	if native == false or (native and shipped and native ~= shipped) then return "?" end
 	local known = native or shipped
-	if ForeverRealmName(known) then return known end
+	if ForeverRealmName(known) then return known, coarse, coarse and guid end
 	if not id then return "?" end
-	local own = NativePlayerRealm(guid)
-	if own then RememberNativeRealm(id, own); return own end
+	if not coarse then own = NativePlayerRealm(guid) end
+	if own then
+		RememberNativeRealm(id, own)
+		if coarse and ForeverFamily(own) ~= coarse then return "?" end
+		return own, coarse, coarse and guid
+	end
+	if coarse then return "?", coarse, guid end -- a past character claim cannot identify this native server
 	local debts = ns.Debts
 	local claim = type(debts) == "table" and type(debts.OwnClaimName) == "function" and debts.OwnClaimName()
 	local previous = type(claim) == "string" and ns.RealmOf(claim)
@@ -189,6 +236,10 @@ function ns.CurrentRealm()
 	local short = ns.ShortName(claim):lower()
 	if first:lower() == short or (type(surname) == "string" and (first .. " " .. surname):lower() == short) then return previous end
 	return "?"
+end
+
+function ns.CurrentRealm()
+	return (NativeIdentity()) -- callers require only the raw realm, including in tail position
 end
 
 -- Identity is always "Name-Realm". Names without a realm belong to `realm` (default: ours).
@@ -259,7 +310,7 @@ end
 
 function ns.PlayerName()
 	local name, realm = UnitFullName("player")
-	if not name then return "?" end
+	if SecretNative(name) or SecretNative(realm) or not name then return "?" end
 	local home = ns.realm or ns.CurrentRealm()
 	if realm and realm ~= "" and realm ~= home and not ns.IsRealmName(realm) then
 		ns.splitNames = true
@@ -328,10 +379,6 @@ end
 -- client on 2026-11-05), and no client sees them all to learn them: each learned a group of its
 -- own (Realm1 alone here, Realm3+Realm5 there), so their census keys and signed lists disagreed.
 -- The family is the group: "ForeverPvE", "ForeverPvP", ... whatever a client has learned.
-local function ForeverFamily(realm)
-	local rules = type(realm) == "string" and realm:match("^CAMWOW%u%u%d+Realm%d+(%a+)$") or nil
-	return rules and ("Forever" .. rules) or nil
-end
 ns.ForeverFamily = ForeverFamily
 function ns.GroupOf(realm, db)
 	return ForeverFamily(realm) or Learned(db or ns.db, realm) or SEED[realm] or realm
@@ -339,9 +386,18 @@ end
 -- (1.5.5) This client plays on WoW: Forever's live realms (a CAMWOW family), not the beta's nor any other
 -- realm. There the King leads no guild (ns.KingIsMaster), his main guild has a name of its own
 -- (ns.KING_GUILD_FOREVER) and the Treasurer is the signed list's alone (ns.TreasurerPins). Kept per realm.
-local foreverMemo = { realm = false }
+local ownScopeGUID, ownScopeFamily
+function ns.OwnForeverFamily()
+	if ns.realm == "?" then
+		if ns.group == ownScopeFamily then return ownScopeFamily end
+		return nil
+	end
+	return ForeverFamily(ns.realm or ns.CurrentRealm())
+end
+local foreverMemo = {}
 function ns.OnForever()
 	local realm = ns.realm or ns.CurrentRealm()
+	if realm == "?" then return ns.OwnForeverFamily() ~= nil end
 	if foreverMemo.realm ~= realm then foreverMemo.realm, foreverMemo.on = realm, ForeverFamily(realm) ~= nil end
 	return foreverMemo.on
 end
@@ -423,7 +479,7 @@ end
 function ns.InGroup(realm)
 	if not realm then return false end
 	local family = ForeverFamily(realm)
-	if family then return family == ForeverFamily(ns.realm) end
+	if family then return family == ns.OwnForeverFamily() end
 	for _, r in ipairs(ns.GroupRealms(ns.group or ns.realm)) do
 		if r == realm then return true end
 	end
@@ -1182,11 +1238,59 @@ function ns.IsAuthorName(name)
 	for _, a in ipairs((ns.AuthorCharacters())) do
 		if short == ns.ShortName(a) then
 			group = group or ns.GroupOf(realm)
-			if group == ns.GroupOf(ns.RealmOf(a)) then return true end
+			local pinRealm = ns.RealmOf(a)
+			if group == ns.GroupOf(pinRealm) and (not ownScopeFamily or (group == ownScopeFamily
+				and realm:match("^CAMWOW(%u%u)") == pinRealm:match("^CAMWOW(%u%u)"))) then return true end
 		end
 	end
 	return false
 end
+-- This path names no peer. The native login, current GUID and faction must
+-- agree with the verified side-specific author pin in the opened family store.
+local function OwnScopeCharacter()
+	local family = ns.OwnForeverFamily()
+	if not family or ns.realm ~= "?" then return end
+	local realm, nativeFamily, guid = NativeIdentity()
+	if realm ~= "?" or guid ~= ownScopeGUID or nativeFamily ~= family then return end
+	local side = NativeString(UnitFactionGroup and UnitFactionGroup("player"))
+	if (side ~= "Alliance" and side ~= "Horde") or side ~= ns.faction then return end
+	local player = ns.PlayerName()
+	if player == ns.me and player ~= "?" then return player, side, family end
+end
+
+local function OwnPinnedRole(kind, first, last)
+	local player, side, family = OwnScopeCharacter()
+	if not player then return false end
+	local pins = ns.SignedPins()
+	local names = pins and pins[kind] and pins[kind][side]
+	if not names then return false end
+	for i = first or 1, last or #names do
+		local pin = names[i]
+		if pin and ns.ShortName(pin) == player and ForeverFamily(ns.RealmOf(pin)) == family then return true end
+	end
+	return false
+end
+
+function ns.IsOwnAuthor()
+	if ns.realm ~= "?" then return ns.IsAuthorName(ns.me) end
+	return OwnPinnedRole("author")
+end
+
+function ns.IsOwnKingCharacter()
+	if ns.realm ~= "?" then return ns.IsKingCharacter(ns.me) end
+	return OwnPinnedRole("king", 1, 1)
+end
+
+function ns.IsOwnTreasurerCharacter()
+	if ns.realm ~= "?" then return ns.IsTreasurerCharacter(ns.me) end
+	return OwnPinnedRole("treasurer")
+end
+
+function ns.IsOwnQuaestor()
+	if ns.realm ~= "?" then return ns.IsQuaestorName(ns.me) end
+	return OwnPinnedRole("quaestor")
+end
+
 -- (1.5.5) A name heard, or ours, that the signed list we hold names in a `kind` entry (ns.ReadPins),
 -- either side's (a name is one per realm group whatever its side), by its name on its realm group,
 -- whatever its case. The code names nobody; no list, or a newer one without him: nobody.
@@ -1273,6 +1377,14 @@ end
 local function TreasuryGuild(guild)
 	if ns.OnForever() then return ns.IsKingGuild(guild) end
 	return guild:lower() == "olympus"
+end
+function ns.IsOwnTreasurer(guild)
+	if ns.realm ~= "?" then return ns.IsTreasurer(ns.me, guild) end
+	return type(guild) == "string" and TreasuryGuild(guild) and OwnPinnedRole("treasurer", 1, 1)
+end
+function ns.IsOwnTreasurerMail()
+	if ns.realm ~= "?" then return ns.IsTreasurerMail(ns.me) end
+	return OwnPinnedRole("treasurer", 2)
 end
 function ns.IsTreasurer(name, guild)
 	if type(name) ~= "string" or type(guild) ~= "string" or not TreasuryGuild(guild) then return false end
@@ -1392,7 +1504,7 @@ ns.KingRealm = KingRealm
 function ns.KingCharacter()
 	local signed = Signed("king")
 	local home = KingRealm()
-	if home and ns.GroupOf(ns.realm or ns.CurrentRealm()) ~= ns.GroupOf(home) then return nil end
+	if home and (ns.OwnForeverFamily() or ns.GroupOf(ns.realm or ns.CurrentRealm())) ~= ns.GroupOf(home) then return nil end
 	if signed then return ns.ShortName(signed[1]) end
 	return ns.KING_CHARACTER[ns.faction or "Alliance"]
 end
@@ -1421,7 +1533,7 @@ end
 function ns.QueenCharacter()
 	local signed = Signed("queen")
 	local realm = signed and ns.RealmOf(signed[1])
-	if not realm or ns.GroupOf(ns.realm or ns.CurrentRealm()) ~= ns.GroupOf(realm) then return nil end
+	if not realm or (ns.OwnForeverFamily() or ns.GroupOf(ns.realm or ns.CurrentRealm())) ~= ns.GroupOf(realm) then return nil end
 	return ns.ShortName(signed[1])
 end
 function ns.IsQueenCharacter(name)
@@ -1473,15 +1585,42 @@ ns.HIGH_COUNCIL_COLOR = "ffb048f8"
 -- to that group since, which makes our group "A+B+C", no longer loses the list). None: anywhere.
 local function OfListGroup(name, group)
 	if group == nil then return true end
+	if ownScopeFamily and type(group) == "string" and group:match("^Forever%a+$") then
+		return group == ownScopeFamily and ForeverFamily(ns.RealmOf(ns.FullName(name))) == group
+	end
 	for _, realm in ipairs(ns.GroupRealms(group)) do
 		if OfGroup(name, realm) then return true end
 	end
 	return false
 end
+-- HS1 has no faction field. Council names are Alliance names on the
+-- signed family. At coarse resolution re-read those names from verified bytes.
+local scopeCouncil = {}
+function ns.ScopedCouncilNames()
+	local c = ns.rdb and ns.rdb.council
+	if not ownScopeFamily or type(c) ~= "table" or c.realm ~= ownScopeFamily or type(c.blob) ~= "string" then return nil end
+	if scopeCouncil.blob ~= c.blob or scopeCouncil.family ~= ownScopeFamily then
+		local names
+		local text, group, list, sig = c.blob:match("^(HS1~%d+~([^~]*)~([^~]*))~(%x+)$")
+		if #c.blob <= 2000 and group == ownScopeFamily and ns.Sign and ns.Sign.Verify(text, sig)
+			and ns.Workshop and ns.Workshop.ReadCouncilNames then names = ns.Workshop.ReadCouncilNames(list) end
+		scopeCouncil = { blob = c.blob, family = ownScopeFamily, names = names }
+	end
+	return scopeCouncil.names
+end
+function ns.IsOwnHighCouncillor()
+	if ns.realm ~= "?" then return ns.IsHighCouncillor(ns.me) end
+	local player, side = OwnScopeCharacter()
+	local names = side == "Alliance" and ns.ScopedCouncilNames()
+	return names and names[player:lower()] ~= nil or false
+end
+
 function ns.IsHighCouncillor(name)
 	local c = ns.rdb and ns.rdb.council
 	if type(name) ~= "string" or type(c) ~= "table" or type(c.names) ~= "table" then return false end
-	if not c.names[ns.ShortName(name):lower()] then return false end
+	local names = c.names
+	if ownScopeFamily and ns.realm == "?" then names = ns.ScopedCouncilNames() end
+	if not names or not names[ns.ShortName(name):lower()] then return false end
 	return OfListGroup(name, c.realm)
 end
 
@@ -1546,7 +1685,9 @@ end
 function ns.CouncilTitles()
 	local t = ns.rdb and ns.rdb.councilTitles
 	if type(t) ~= "table" or type(t.depts) ~= "table" then return nil end
-	if not OfListGroup(ns.me, t.realm) then return nil end
+	if ownScopeFamily and ns.realm == "?" then
+		if t.realm ~= ownScopeFamily then return nil end
+	elseif not OfListGroup(ns.me, t.realm) then return nil end
 	return t
 end
 
@@ -1775,6 +1916,16 @@ function ns.SignedPins()
 		and m.here == ns.realm and m.links == links then
 		return m.pins
 	end
+	-- Saved derived fields are not proof for the family-only path. Verify the
+	-- signed text itself, including the family it names, once per distinct blob.
+	if ownScopeFamily and ns.realm == "?" then
+		local text, group, sig = t.blob:match("^(HT1~%d+~([^~]+)~[01]~[^~]*)~(%x+)$")
+		if #t.blob > 3000 or group ~= ownScopeFamily or t.realm ~= group
+			or not (ns.Sign and ns.Sign.Verify and ns.Sign.Verify(text, sig)) then
+			pinsMemo = { t = t, blob = t.blob, realm = t.realm, me = ns.me, group = ns.group, here = ns.realm, links = links }
+			return nil
+		end
+	end
 	local parsed = m and m.blob == t.blob and m.parsed or ns.ReadPins(t.blob:match("^HT1~%d+~[^~]*~[01]~([^~]*)~%x+$") or "")
 	pinsMemo = { t = t, blob = t.blob, realm = t.realm, me = ns.me, group = ns.group, here = ns.realm, links = links,
 		parsed = parsed, pins = ns.CouncilTitles() == t and parsed or nil }
@@ -1824,7 +1975,7 @@ function ns.PinsStatus()
 	return ("King %s  |  Queen %s  |  Treasurer %s (%d)  |  Quaestor %s  |  author %s (%d, this character: %s)  |  realms %d  |  signed list: %s"):format(
 		king, queen, tSigned and "signed" or (#treasurer > 0 and "code" or "none"), #treasurer,
 		quaestors > 0 and ("signed (" .. quaestors .. ")") or "none", aSigned and "signed" or "code", #authors,
-		ns.IsAuthorName(ns.me) and "yes" or "no", realms, p and "held" or "none here")
+		ns.IsOwnAuthor() and "yes" or "no", realms, p and "held" or "none here")
 end
 
 -- The approved guilds (1.1, the author's): guilds of Asmon's Olympus whose names the name rule
@@ -2001,8 +2152,8 @@ end
 -- signed titles list says it is public. The game's own chat shows the mark to everyone (1.1.5,
 -- Borders.lua; the Olympus chats did from 0.9.8 to 1.1.5).
 function ns.CouncilVisible()
-	if ns.COUNCIL_SIGNED ~= nil or ns.COUNCIL_TITLES ~= nil or ns.IsAuthorName(ns.me)
-		or ns.IsHighCouncillor(ns.me) or ns.KingsScreen() then return true end
+	if ns.COUNCIL_SIGNED ~= nil or ns.COUNCIL_TITLES ~= nil or ns.IsOwnAuthor()
+		or ns.IsOwnHighCouncillor() or ns.KingsScreen() then return true end
 	local t = ns.CouncilTitles()
 	return t ~= nil and t.public == true
 end
@@ -2738,6 +2889,17 @@ end
 local awaitingRealmIdentity, realmInitialized, playerLoggedIn = false, false, false
 local identitySession, identityRetryQueued = 0, false
 
+function ns.RealmScopeReady()
+	return type(ns.group) == "string" and ns.group ~= "" and ns.group ~= "?"
+end
+
+-- Resolve both levels from this login. The raw realm stays unknown when the
+-- only native observation is a ruleset. No raw name or db link is created.
+local function OwnIdentity()
+	local realm, family, guid = NativeIdentity()
+	return realm, family or (realm ~= "?" and ns.GroupOf(realm, ns.db)) or "?", guid
+end
+
 function ns.RealmIdentityReady()
 	return type(ns.realm) == "string" and ns.realm ~= "" and ns.realm ~= "?"
 		and type(ns.group) == "string" and ns.group ~= "" and ns.group ~= "?"
@@ -2766,16 +2928,19 @@ end
 -- changes scope without running those listeners (and their timers) twice.
 function ns.RecoverRealmIdentity()
 	if not ns.db or not ForeverClient() then return false end
-	local realm = ns.CurrentRealm()
-	if realm == "?" or (not awaitingRealmIdentity and realm == ns.realm) then return false end
+	local realm, group, guid = OwnIdentity()
+	local faction = ns.Faction()
+	if realm == ns.realm and group == ns.group and guid == ownScopeGUID and faction == ns.faction then return false end
+	if group == "?" and not ownScopeGUID then return false end
 	local oldRealm, oldGroup = ns.realm, ns.group
-	ns.faction = ns.Faction()
-	ns.realm, ns.group = realm, ns.GroupOf(realm, ns.db)
+	ns.faction = faction
+	ns.realm, ns.group, ownScopeGUID = realm, group, guid
+	ownScopeFamily = realm == "?" and guid and group
 	ns.rdb = OpenStore(Stores(ns.db), ns.group)
 	MigrateCharacterScope(ns.db, ns.rdb)
 	ns.splitNames = nil
 	ns.me = ns.PlayerName()
-	awaitingRealmIdentity = false
+	awaitingRealmIdentity = realm == "?"
 	ns.Log("native realm identity recovered: %s, census %s", ns.realm, ns.group)
 	if not realmInitialized then
 		realmInitialized = true
@@ -2805,7 +2970,29 @@ local function NativeIdentityChanged()
 	RetryRealmIdentity()
 end
 ns.RegisterEvent("PLAYER_ENTERING_WORLD", NativeIdentityChanged)
-ns.RegisterEvent("GUILD_ROSTER_UPDATE", NativeIdentityChanged)
+ns.RegisterEvent("GUILD_ROSTER_UPDATE", function()
+	-- A Forever roster row has the native name in field 1 and the GUID in 17.
+	-- An exact GUID plus the native character name can upgrade a coarse scope.
+	if awaitingRealmIdentity and ownScopeFamily and GetNumGuildMembers and GetGuildRosterInfo then
+		local id, guid = NativeServerId()
+		if guid and guid == ownScopeGUID then
+			local first, second = UnitFullName("player")
+			first, second = NativeString(first), NativeString(second)
+			for i = 1, GetNumGuildMembers() or 0 do
+				local name, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, rowGUID = GetGuildRosterInfo(i)
+				if NativeString(rowGUID) == guid then
+					name = NativeString(name)
+					local short, realm
+					if name then short, realm = name:match("^(.+)%-([^%-]+)$") end
+					if first and ForeverRealmName(realm) and (short == first or (second and
+						(short == first .. " " .. second or short == first .. "-" .. second))) then RememberNativeRealm(id, realm) end
+					break
+				end
+			end
+		end
+	end
+	NativeIdentityChanged()
+end)
 ns.RegisterEvent("UNIT_NAME_UPDATE", function(unit) if unit == "player" then NativeIdentityChanged() end end)
 
 -- A normal chat event carries the server's sender identity and GUID separately
@@ -2853,8 +3040,8 @@ ns.RegisterEvent("ADDON_LOADED", function(name)
 	-- guilds span each other (PvP and PvP 2 in the beta) share them, any other realm keeps
 	-- its own. The stores v0.7.8-0.7.10 kept per realm are merged into their group's here.
 	ns.db = db
-	ns.realm = ns.CurrentRealm()
-	ns.group = ns.GroupOf(ns.realm, db)
+	ns.realm, ns.group, ownScopeGUID = OwnIdentity()
+	ownScopeFamily = ns.realm == "?" and ownScopeGUID and ns.group
 	ns.faction = ns.Faction()
 	ns.Log("---- session %d, v%s, realm %s, census %s, %s ----", db.sessions, ns.VERSION, ns.realm, ns.group, ns.faction)
 	local R = OpenStore(Stores(db), ns.group)
@@ -2865,7 +3052,7 @@ ns.RegisterEvent("ADDON_LOADED", function(name)
 	MigrateCharacterScope(db, R)
 	ns.rdb = R
 	awaitingRealmIdentity = ns.realm == "?" and ForeverClient()
-	if not awaitingRealmIdentity then realmInitialized = true; ns.Fire("INIT") end
+	if not awaitingRealmIdentity or ns.RealmScopeReady() then realmInitialized = true; ns.Fire("INIT") end
 end)
 
 -- Files added by an update only load once the game restarts: it reads the file list at
@@ -3273,7 +3460,7 @@ local function Help()
 	print(L.HELP_ISSUE)
 	print(L.HELP_COUNCIL)
 	if ns.LinkLoader.Loaded() then print(L.HELP_DISCORD) end -- (1.4.0: the Olympus_Link module's command, when it is installed)
-	if ns.Relay and ns.Relay.IsRelay and ns.Relay.IsRelay(ns.me) then print(L.HELP_RELAY) end -- (1.5.4: on a relay's client)
+	if ns.Relay and ns.Relay.IsOwnRelay and ns.Relay.IsOwnRelay() then print(L.HELP_RELAY) end -- (1.5.4: on a relay's client)
 	print(L.HELP_CMD_DECREES)
 	print(L.HELP_CMD_ARMS)
 	print(L.HELP_CHAN_ALL)

@@ -2816,7 +2816,7 @@ end
 function SelfTest.Allowed()
 	local W = Mod("Workshop")
 	local test = W and type(W.TestBuild) == "function" and W.TestBuild() or nil
-	local author = W and type(W.IsAuthorName) == "function" and W.IsAuthorName(ns.me) == true
+	local author = W and type(W.IsAuthor) == "function" and W.IsAuthor() == true
 	if not test or not author then return false, L.SELFTEST_UNAVAILABLE end
 	if type(ns.GamepadUI) == "function" and ns.GamepadUI() then return false, L.SELFTEST_GAMEPAD end
 	return true

@@ -14,3 +14,10 @@ ns.FOREVER_REALMS_BY_ID = {
 	[6931] = "CAMWOWUS2Realm5PvE",
 	[6933] = "CAMWOWUS2Realm7PvE",
 }
+
+-- Build 71139: the native ruleset chooser and the logged-in player's GUID
+-- established these families. Neither observation identified a concrete realm.
+ns.FOREVER_OWN_FAMILY_BY_ID = {
+	[6928] = "ForeverRP",
+	[6936] = "ForeverRPPvP",
+}

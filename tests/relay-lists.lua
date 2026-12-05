@@ -808,6 +808,7 @@ local function OverRelay(fn)
 				KnownRank = function(who, g) if g == EMBER and ns.ShortName(who) == ns.ShortName(MASTER) then return 0, 2 end return nil end,
 				Guild = function() return nil end }, { __index = ns.Data })
 			cns.IsHighCouncillor = function(n) return type(n) == "string" and ns.ShortName(n) == ns.ShortName(EDITOR) end
+			cns.IsOwnHighCouncillor = function() return cns.IsHighCouncillor(cns.me) end
 			cns.King, cns.WatchChat, cns.Chronicle = { missing = true }, { missing = true }, { Add = function() end }
 			for _, file in ipairs(files or {}) do assert(loadfile(ADDON_DIR .. file .. ".lua"))("Olympus", cns) end
 			local node = { ns = cns, sent = sent, name = name }

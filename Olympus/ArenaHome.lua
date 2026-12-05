@@ -867,7 +867,7 @@ function ArenaHome.GamesStaff()
 	if type(V) == "table" and not V.missing and type(V.Previewing) == "function" and V.Previewing() then return V.Allows("games-staff") == true end
 	if ns.KingsScreen and ns.KingsScreen() then return true end
 	if ns.King and ns.King.IsSteward and ns.King.IsSteward() then return true end
-	if ns.IsHighCouncillor and ns.IsHighCouncillor(ns.me) then return true end
+	if ns.IsOwnHighCouncillor and ns.IsOwnHighCouncillor() then return true end
 	return ns.Workshop ~= nil and type(ns.Workshop.Visible) == "function" and ns.Workshop.Visible() == true
 end
 ArenaHome.rankGame = "arena"
@@ -2174,14 +2174,14 @@ function ArenaHome.ProfileShares(make) return ProfileShares(make) end
 function ArenaHome.RegisterConsent()
 	local C = ns.Consent
 	if type(C) ~= "table" or type(C.Register) ~= "function" then return false end
-	local shown = function() return ArenaHome.TabVisible() and not (ns.IsKingCharacter and ns.IsKingCharacter(ns.me)) end
+	local shown = function() return ArenaHome.TabVisible() and not (ns.IsOwnKingCharacter and ns.IsOwnKingCharacter()) end
 	C.Register({ key = "arenaProfileStats", section = "profile", label = "ARENA_CONSENT_PROFILE_STATS", text = "ARENA_CONSENT_PROFILE_STATS_TEXT", shown = shown,
 		readonly = true, status = function() return "derived" end })
 	C.Register({ key = "arenaProfileHours", section = "profile", label = "ARENA_CONSENT_PROFILE_HOURS", text = "ARENA_CONSENT_PROFILE_HOURS_TEXT", shown = shown,
 		readonly = true, status = function() return "unavailable" end })
 	return C.Register({
 		key = "arenaHistory", section = "profile", label = "ARENA_CONSENT_HISTORY", text = "ARENA_CONSENT_HISTORY_TEXT",
-		shown = function() return ArenaHome.TabVisible() and not (ns.IsKingCharacter and ns.IsKingCharacter(ns.me)) end,
+		shown = function() return ArenaHome.TabVisible() and not (ns.IsOwnKingCharacter and ns.IsOwnKingCharacter()) end,
 		get = HistoryPublic,
 		set = function(on) Call("ArenaProfile", "SetPublic", on and true or false) end,
 		pending = function() return false end,

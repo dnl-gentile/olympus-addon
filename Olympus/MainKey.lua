@@ -64,7 +64,7 @@ function Key.Press(_, _, down) -- gp:main-key
 	local preview = V and V.Previewing and V.Previewing()
 	-- The Council's borrowed guild shortcut opens its real, permission-scoped desk. A
 	-- preview or unavailable desk retains the ordinary toggle and grants no reading power.
-	if not preview and ns.IsHighCouncillor and ns.IsHighCouncillor(ns.me) == true
+	if not preview and ns.IsOwnHighCouncillor and ns.IsOwnHighCouncillor() == true
 		and W and not W.missing and W.CouncilDeskShown and W.CouncilDeskShown() == true
 		and ns.UI and ns.UI.SelectTab then ns.UI.SelectTab("watch"); return end
 	if ns.UI and ns.UI.Toggle then ns.UI.Toggle() end

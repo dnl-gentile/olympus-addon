@@ -75,7 +75,7 @@ local function Grey(s) return "|cff9d9d9d" .. tostring(s) .. "|r" end
 -- while it is off; a member's local portrait fallback icon remains available. A councillor's
 -- chat icon is the council's (Workshop.lua), whatever the Games.
 local function GamesOn() return not Arena.Off() and Arena.companionRefused ~= "version" end
-local function Councillor() return ns.IsHighCouncillor(ns.me) == true end
+local function Councillor() return ns.IsOwnHighCouncillor() == true end
 
 ---------------------------------------------------------------------------
 -- The view model

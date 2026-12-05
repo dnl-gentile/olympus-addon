@@ -1249,7 +1249,7 @@ local function Pump()
 	local R = ns.Relay
 	local parts = 1
 	if type(R) == "table" and R.On() then
-		if R.IsRelay(ns.me) then parts = Comm.PUMP_PARTS_RELAY
+		if (R.IsOwnRelay and R.IsOwnRelay()) or (not R.IsOwnRelay and ns.realm ~= "?" and R.IsRelay(ns.me)) then parts = Comm.PUMP_PARTS_RELAY
 		elseif type(R.ServingProvisional) == "function" and R.ServingProvisional() then parts = Comm.PUMP_PARTS_PROVISIONAL end
 	end
 	for _ = 1, parts do

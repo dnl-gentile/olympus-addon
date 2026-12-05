@@ -328,7 +328,7 @@ end
 local function IsKing() return ns.King ~= nil and ns.King.IsKing ~= nil and ns.King.IsKing() == true end
 -- A character of the King's account: his pinned character, here or among the account's names.
 local function KingAccount()
-	if ns.IsKingCharacter(ns.me) then return true end
+	if ns.IsOwnKingCharacter() then return true end
 	local mine = ns.db and ns.db.myCharacters
 	if type(mine) == "table" then
 		local R = ns.ArenaRoles
@@ -505,7 +505,7 @@ function ArenaMatch.CanSearch(opts)
 	local ok, why = Able()
 	if not ok then return false, why end
 	if KingAccount() then
-		if not ns.IsKingCharacter(ns.me) then return false, "king" end
+		if not ns.IsOwnKingCharacter() then return false, "king" end
 		if not CrownOn() then return false, "crown" end
 	elseif not ns.Layers.Sharing() and not opts.share then
 		return false, "location"

@@ -7603,7 +7603,7 @@ assert(loadfile(ROOT .. "tests/relay-admit.lua"))(ns, test, eq, { RelayWorld = R
 assert(loadfile(ROOT .. "tests/relay-fallback.lua"))(ns, test, eq, { RelayWorld = RelayWorld, addon = ADDON_DIR })
 assert(loadfile(ROOT .. "tests/roster-subrealm.lua"))(ns, test, eq)
 assert(loadfile(ROOT .. "tests/realm-recovery.lua"))(ns, test, eq, ROOT)
-assert(loadfile(ROOT .. "tests/roster-guid.lua"))(ns, test, eq)
+assert(loadfile(ROOT .. "tests/roster-guid.lua"))(ns, test, eq, ROOT)
 -- 1.5.5: every chat line reaches every member once (tests/chat-delivery.lua).
 assert(loadfile(ROOT .. "tests/chat-delivery.lua"))(ns, test, eq, { RelayWorld = RelayWorld, addon = ADDON_DIR })
 assert(loadfile(ROOT .. "tests/king-crown-relay.lua"))(ns, test, eq, { RelayWorld = RelayWorld, addon = ADDON_DIR })

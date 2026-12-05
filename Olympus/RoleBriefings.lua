@@ -225,7 +225,7 @@ local function CurrentRoles()
 	local owner = Owner()
 	local king = Safe(ns.King, "IsKing") == true
 	if king then return roles end
-	local council = ns.IsHighCouncillor(ns.me) == true
+	local council = ns.IsOwnHighCouncillor() == true
 	if council then Add(roles, "council", "council:" .. owner) end
 	if Safe(ns.King, "IsSteward") == true then Add(roles, "steward", "steward:" .. owner) end
 	if Safe(ns.King, "IsHand") == true then Add(roles, "hand", "hand:" .. owner) end

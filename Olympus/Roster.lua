@@ -462,7 +462,7 @@ function Roster.RankOf(name)
 	local base, realm = full:match("^(.+)%-([^%-]+)$")
 	if not realm or realm == ns.realm then return nil end
 	local family = ns.ForeverFamily(realm)
-	if not family or family ~= ns.ForeverFamily(ns.realm) then return nil end
+	if not family or family ~= (ns.ForeverFamily(ns.realm) or ns.OwnForeverFamily()) then return nil end
 	return byName[ns.FullName(base)]
 end
 
@@ -489,7 +489,7 @@ function Roster.GuidOf(name)
 		local base, realm = full:match("^(.+)%-([^%-]+)$")
 		if realm and realm ~= ns.realm then
 			local family = ns.ForeverFamily(realm)
-			if family and family == ns.ForeverFamily(ns.realm) then raw = rawOfFull[ns.FullName(base)] end
+			if family and family == (ns.ForeverFamily(ns.realm) or ns.OwnForeverFamily()) then raw = rawOfFull[ns.FullName(base)] end
 		end
 	end
 	return raw and PublicString(guidOf[raw]) or nil

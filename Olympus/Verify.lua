@@ -784,7 +784,7 @@ local function AnswerAsk(body, now, sender)
 	-- ANSWER_RETRY_EVERY seconds, ANSWER_RETRIES times, while the first one goes out.
 	local function MayRetry(tries)
 		local R = ns.Relay
-		return tries > 0 and Direct() and type(R.IsRelay) == "function" and R.IsRelay(ns.me) == true
+		return tries > 0 and Direct() and ((R.IsOwnRelay and R.IsOwnRelay()) or (not R.IsOwnRelay and ns.realm ~= "?" and type(R.IsRelay) == "function" and R.IsRelay(ns.me) == true))
 	end
 	if toRelay then
 		local key = Key(sender)

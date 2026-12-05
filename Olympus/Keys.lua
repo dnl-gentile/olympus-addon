@@ -464,7 +464,7 @@ end
 function Keys.CanRotate()
 	if Keys.IsAuthor() then return true end
 	if not (ns.King ~= nil and ns.KingCharacter() ~= nil) then return false end
-	return (ns.King.IsKing() and ns.IsKingCharacter(ns.me)) or ns.King.IsSteward()
+	return (ns.King.IsKing() and ns.IsOwnKingCharacter()) or ns.King.IsSteward()
 end
 
 -- The King's own /who saw someone of this guild (Data.Seen, within Data.KEEP): the server's word

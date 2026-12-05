@@ -1,8 +1,16 @@
 -- Roster.GuidOf (Olympus Link): a fresh, complete own-guild snapshot's GUID, found by name
 -- the way RankOf finds his rank. The roster's 17th return is the GUID.
-local ns, test, eq = ...
+local ns, test, eq, ROOT = ...
 
 local GUID_A, GUID_B = "Player-4613-005A70D8", "Player-4613-0000BEEF"
+
+local function WithScope(body)
+	local fields = { "realm", "group", "me", "splitNames", "OwnForeverFamily" }
+	local saved = {}; for _, key in ipairs(fields) do saved[key] = ns[key] end
+	local ok, err = pcall(body)
+	for _, key in ipairs(fields) do ns[key] = saved[key] end
+	if not ok then error(err, 0) end
+end
 
 local function WithRoster(guild, rows, body)
 	local saved = { total = GetNumGuildMembers, info = GetGuildRosterInfo, guild = GetGuildInfo,
@@ -124,6 +132,58 @@ test("Roster.GuidOf: a sister sub-realm of the family finds the same member; ano
 		eq(ns.Roster.GuidOf("Hater Fistinator-CAMWOWUS1Realm8PvP"), nil, "the PvP family is another family")
 		eq(ns.Roster.GuidOf("Hater Fistinator-Stormrage"), nil, "a realm outside Forever")
 	end)
+end)
+
+test("rp scope consumers: chat identity uses the proven own family without borrowing another ruleset", function()
+	WithScope(function()
+		ns.realm, ns.splitNames = "?", true
+		for _, kind in ipairs({ "RP", "RPPvP" }) do
+			ns.group = "Forever" .. kind
+			ns.OwnForeverFamily = function() return ns.group end -- Core's native proof is tested in realm-recovery.lua.
+			local own = "Guildmate-CAMWOWUS1Realm10" .. kind
+			eq(ns.Channels.OtherFamily(own), false)
+			eq(ns.Channels.Person(own), "Guildmate", "one identity across this family's subrealms")
+			eq(ns.Channels.OtherFamily("Guildmate-CAMWOWUS1Realm1PvE"), true)
+			eq(ns.Channels.Person("Guildmate-CAMWOWUS1Realm1PvE"), "Guildmate-ForeverPvE")
+		end
+	end)
+end)
+
+test("rp scope consumers: scanned native guild membership matches only its own family", function()
+	WithScope(function()
+		WithRoster("OLYMPUS GODS", { { "Wazizo Thelongone", GUID_A }, { "Hater Fistinator", GUID_B } }, function()
+			for _, kind in ipairs({ "RP", "RPPvP" }) do
+				ns.realm, ns.group, ns.me = "?", "Forever" .. kind, "Wazizo Thelongone"
+				ns.OwnForeverFamily = function() return ns.group end
+				ns.Roster.Scan()
+				local own = "Hater Fistinator-CAMWOWUS1Realm10" .. kind
+				eq(ns.Roster.RankOf(own), 3)
+				eq(ns.Roster.GuidOf(own), GUID_B)
+				eq(ns.Roster.RankOf("Hater Fistinator-CAMWOWUS1Realm1PvE"), nil)
+				eq(ns.Roster.GuidOf("Hater Fistinator-CAMWOWUS1Realm1PvE"), nil)
+			end
+		end)
+	end)
+end)
+
+test("rp scope consumers: local author tools use own authorization while peer names remain untrusted", function()
+	-- Load actual modules here: the main harness still has lazy stubs for some.
+	local c = setmetatable({ me = "Native Author", statusLines = {},
+		IsOwnAuthor = function() return true end, IsAuthorName = function() return false end,
+		IsOwnHighCouncillor = function() return false end, IsHighCouncillor = function() return false end,
+		IsKingCharacter = function() return false end, GamepadUI = function() return false end, IsMember = function() return true end,
+		Workshop = { IsAuthor = function() return true end, IsAuthorName = function() return false end, TestBuild = function() return true end },
+		Roster = { IsOfficer = function() return false end }, Relay = { On = function() return false end },
+		King = { HAND_MAY = {}, STEWARD_MAY = {}, Register = function() end, IsKing = function() return false end, IsSteward = function() return false end, Preview = function() return false end },
+		Moderation = { SelfOff = function() return nil end }, WatchChat = { Barred = function() return nil end },
+		On = function() end, RegisterEvent = function() end,
+	}, { __index = ns })
+	for _, file in ipairs({ "Builds", "Watch", "Week", "SelfTest" }) do assert(loadfile(ROOT .. "Olympus/" .. file .. ".lua"))("Olympus", c) end
+	eq(c.Builds.Privy(), true)
+	eq(c.Watch.CouncilDeskShown(), true)
+	eq(c.Week.MyCap(), c.Week.MAX_MINE)
+	eq(c.SelfTest.Allowed(), true)
+	eq(c.Workshop.IsAuthorName(c.me), false, "no peer predicate is promoted")
 end)
 
 test("Roster.GuidOf: a secret or missing GUID gives nil, never the value", function()
