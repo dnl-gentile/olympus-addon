@@ -13,7 +13,8 @@ local HOLD = 600 -- Relay.HOLD_FOR
 
 local function World(fn)
 	local saved = { channel = GetChannelName, join = JoinChannelByName, member = ns.IsMember, guild = GetGuildInfo,
-		inGuild = IsInGuild, chat = C_ChatInfo, time = GetTime, server = GetServerTime }
+		inGuild = IsInGuild, chat = C_ChatInfo, time = GetTime, server = GetServerTime,
+		groupCount = GetNumGroupMembers, raid = IsInRaid, unitFaction = UnitFactionGroup }
 	local dialogs = {}; for k, v in pairs(StaticPopupDialogs) do dialogs[k] = v end
 	local W = { nodes = {}, timers = {}, now = T0, channel = {} }
 	function W.CheckSignatures()
@@ -33,7 +34,17 @@ local function World(fn)
 	GetServerTime = function() return math.floor(W.now) end
 	function W.As(n, f, ...)
 		C_ChatInfo = n.chat
-		GetGuildInfo = function() return n.guild, "Member", 3 end
+		GetGuildInfo = function(unit)
+			if unit == "player" then return n.guild, "Member", 3 end
+			local entry = n.units and n.units[unit]
+			return entry and entry.guild
+		end
+		GetNumGroupMembers = function() return n.groupCount or 0 end
+		IsInRaid = function() return n.raid == true end
+		UnitFactionGroup = function(unit)
+			local entry = n.units and n.units[unit]
+			return unit == "player" and n.c.faction or entry and entry.faction
+		end
 		return f(...)
 	end
 	-- A node's census (Data.lua), as tests/census-relay.lua loads it.
@@ -63,6 +74,16 @@ local function World(fn)
 		c.After = function(delay, _, f) W.timers[#W.timers + 1] = { at = W.now + delay, n = n, f = f } end
 		c.Every = function() end
 		if opts.census then Census(n) end
+		c.Who = { OnSaw = function(fn) n.saw = fn end }
+		if opts.realm then
+			c.realm, c.group, c.faction = opts.realm, c.ForeverFamily(opts.realm), "Alliance"
+			c.me = name .. "-" .. c.realm
+			c.UnitFullName = function(unit) local entry = n.units and n.units[unit]; return entry and entry.name end
+			c.FullName = function(who, realm) return ns.FullName(who, realm or c.realm) end
+			c.rdb.council = { names = {}, realm = c.group }
+			c.AuthorCharactersOf, c.QuaestorPins = function() return {} end, function() return {} end
+			c.Relay.LAUNCH_PINS = {}
+		end
 		W.As(n, function()
 			-- (A base without RelayFallback.lua fails here.)
 			assert(loadfile(ADDON .. "RelayFallback.lua"), "Olympus/RelayFallback.lua")("Olympus", c)
@@ -85,7 +106,7 @@ local function World(fn)
 					local p = n.sent[n.cursor]
 					if p.dist == "CHANNEL" then W.channel[#W.channel + 1] = p end
 					for _, to in ipairs(W.nodes) do
-						if to ~= n and ((p.dist == "WHISPER" and ns.ShortName(to.c.me) == ns.ShortName(p.target or ""))
+						if to ~= n and (not W.connected or W.connected(n, to)) and ((p.dist == "WHISPER" and ns.ShortName(to.c.me) == ns.ShortName(p.target or ""))
 							or (p.dist == "GUILD" and to.guild == n.guild)) then
 							W.As(to, to.deliver, p.dist, n.c.me, p.msg); moved = true
 						end
@@ -1163,4 +1184,213 @@ test("relay regions: filtering a foreign council leaves the bounded provisional 
 		eq(#W.channel, 0)
 	end)
 end)
+end
+
+-- The only new inputs here are the game's guild distribution and completed Who results.
+-- Every election, registration, report, snapshot and witness below uses the addon handlers.
+do
+local EU = "CAMWOWEU1Realm1PvP"
+local function Cold(W, name, guild, registrant, realm)
+	return W.Node(name, guild, { realm = realm or EU, registrant = registrant, census = true })
+end
+local function Saw(W, node, name, guild)
+	if node.saw then W.As(node, node.saw, name, guild) end
+end
+test("cold provisional: two guilds discover seats without saved routes and two independent snapshots count a report", function()
+	World(function(W)
+		local a = Cold(W, "Amber", "Olympus Amber", true)
+		local b = Cold(W, "Birch", "Olympus Birch", true)
+		local other = Cold(W, "Sprout", b.guild)
+		local writer = Cold(W, "Writer", "Olympus Pine", true)
+		local reader = Cold(W, "Reader", b.guild, true)
+		for _, n in ipairs(W.nodes) do
+			Saw(W, n, a.c.me, a.guild)
+			Saw(W, n, b.c.me, b.guild)
+			W.As(n, n.c.RelayFallback.Want)
+		end
+		W.As(b, b.deliver, "GUILD", other.c.me, "H1~1.6.6~" .. EU)
+		W.Advance(2, 1)
+		for _, n in ipairs({ writer, reader }) do
+			eq(n.c.RelayFallback.IsElected(a.c.me), true, "first reachable guild")
+			eq(n.c.RelayFallback.IsElected(b.c.me), true, "second reachable guild")
+			eq(n.c.Relay.IsSignedRelay(a.c.me), false)
+		end
+		W.As(reader, reader.c.Relay.Register, true)
+		W.Flush()
+		local report = CensusReport(W, writer.guild, 60)
+		report.from = EU
+		W.As(writer, writer.c.Comm.Broadcast, report)
+		W.Flush()
+		for _, holder in ipairs({a, b}) do
+			eq(holder.c.rdb.guilds[writer.guild] and holder.c.rdb.guilds[writer.guild].total, 60, "each route took the native report")
+		end
+		W.As(a, a.c.Data.SendGlobalCensus)
+		W.Flush()
+		local copies = W.Sent(b, "RO~P~" .. a.c.me .. "~CG~", reader.name)
+		assert(#copies > 0, "the receiver actually received the first origin by another elected relay")
+		W.As(reader, reader.deliver, "WHISPER", a.c.me, copies[1].msg)
+		eq(reader.c.Data.GlobalWitnesses(writer.guild), nil, "the same origin through a second elected path remains one witness")
+		W.As(b, b.c.Data.SendGlobalCensus)
+		W.Flush()
+		eq(reader.c.Data.GlobalWitnesses(writer.guild), 2, "two originating member snapshots agree")
+		eq(#W.channel, 0)
+	end)
+end)
+test("cold provisional: native guild hellos identify one seat per guild; foreign scope and unrelated guilds are excluded", function()
+	World(function(W)
+		local n = Cold(W, "Elector", "Olympus Oak", true)
+		local peers = {Cold(W, "Amber", n.guild), Cold(W, "Birch", n.guild)}
+		for _, peer in ipairs(peers) do
+			W.As(n, n.deliver, "GUILD", peer.c.me, "H1~1.6.6~" .. EU)
+		end
+		for _, realm in ipairs({"CAMWOWUS1Realm1PvP", "CAMWOWEU1Realm1RP", "Unknown"}) do
+			Saw(W, n, "Outside-" .. realm, "Olympus Away")
+		end
+		Saw(W, n, "Unknownplayer-" .. EU, "Unrelated")
+		W.Advance(1)
+		local elected = W.As(n, n.c.RelayFallback.Elected)
+		eq(#elected, 1, "one guild, one native seat")
+		eq(n.c.Relay.IsSignedRelay(elected[1]), false)
+		eq(#W.Sent(n, "RE~1~P", "Outside"), 0)
+		eq(#W.Sent(n, "RE~1~P", "Unknownplayer"), 0)
+		n.c.realm, n.c.me = "?", n.name
+		W.As(n, n.c.Comm.RealmChanged)
+		eq(#W.As(n, n.c.RelayFallback.Candidates), 0, "unknown realm does not reuse native seats")
+		Saw(W, n, peers[1].c.me, n.guild)
+		eq(#W.As(n, n.c.RelayFallback.Candidates), 0)
+	end)
+end)
+
+test("cold provisional: an unavailable guild representative rotates, partitions rejoin, observations expire", function()
+	World(function(W)
+		local n = Cold(W, "Elector", "Olympus Oak", true)
+		local first = Cold(W, "Amber", "Olympus Birch")
+		local alt = Cold(W, "Birch", first.guild)
+		for _, peer in ipairs({first, alt}) do Saw(W, n, peer.c.me, peer.guild) end
+		local candidates = W.As(n, n.c.RelayFallback.Candidates)
+		local top = candidates[1] == n.name and candidates[2] or candidates[1]
+		local other = top == first.name and alt or first
+		W.connected = function(a, b) return a.name ~= top and b.name ~= top end
+		W.Advance(1)
+		eq(#W.Sent(n, "RE~1~P", top), 1)
+		eq(n.c.RelayFallback.IsElected(top), false, "a native sighting alone cannot elect")
+		W.Advance(n.c.Relay.PING_WAIT + 2, 1)
+		eq(n.c.RelayFallback.IsElected(other.c.me), true, "the next member of that guild is reachable")
+		eq(n.c.RelayFallback.IsElected(top), false)
+		W.connected = nil
+		W.Advance(n.c.Relay.DEAD_FOR, 10)
+		Saw(W, n, first.c.me, first.guild)
+		Saw(W, n, alt.c.me, alt.guild)
+		W.Advance(65, 5)
+		eq(n.c.RelayFallback.IsElected(top), true, "the returning candidate answers a fresh probe")
+		eq(n.c.RelayFallback.IsElected(other.c.me), false, "the guild still occupies one seat")
+		W.Advance(n.c.RelayFallback.NATIVE_FOR + 70, 30)
+		eq(#W.As(n, n.c.RelayFallback.Candidates), 0, "expired sightings no longer supply candidates")
+	end)
+end)
+
+test("cold provisional: busy queue and a throttled send cannot mark a reachable peer offline; scope change cancels queued asks", function()
+	World(function(W)
+		local n = Cold(W, "Elector", "Olympus Oak", true)
+		local peer = Cold(W, "Amber", "Olympus Birch")
+		local F, C = n.c.RelayFallback, n.c.Comm
+		Saw(W, n, peer.c.me, peer.guild)
+		for i = 1, C.MAX_QUEUE do W.As(n, C.Whisper, "Busy", "X1~busy" .. i, nil, true) end
+		eq(C.QueueRoom(true), 0)
+		W.As(n, F.Want)
+		local asked = W.As(n, F.Stats).pinged
+		for _ = 1, 8 do W.As(n, F.Want) end
+		eq(W.As(n, F.Stats).pinged, asked, "backpressure does not spin")
+		W.Flush()
+		local send = n.chat.SendAddonMessage
+		local endThrottle = W.now + n.c.Relay.PING_WAIT + 3
+		n.chat.SendAddonMessage = function(prefix, msg, ...)
+			if msg == "RE~1~P" and W.now < endThrottle then return 3 end
+			return send(prefix, msg, ...)
+		end
+		W.Advance(n.c.Relay.PING_WAIT + 2, 1)
+		eq(W.As(n, F.Stats).none, 0, "no reply timer runs while the wire is throttled")
+		W.Advance(40, 1)
+		eq(W.As(n, F.IsElected, peer.c.me), true)
+		eq(#W.Sent(n, "RE~1~P", peer.name), 1)
+		W.As(n, n.c.Relay.Reset)
+		Saw(W, n, peer.c.me, peer.guild)
+		W.As(n, F.Want)
+		n.c.realm, n.c.me = "CAMWOWUS1Realm1PvP", "Elector-CAMWOWUS1Realm1PvP"
+		W.As(n, C.RealmChanged)
+		W.Flush()
+		W.Advance(n.c.Relay.PING_WAIT + 10, 1)
+		eq(#W.Sent(n, "RE~1~P", peer.name), 1, "an old scope's pending whisper was cancelled")
+		eq(W.As(n, F.Stats).none, 0)
+		eq(#W.As(n, F.Candidates), 0)
+	end)
+end)
+
+test("cold provisional: a silent official relay is swept; native offline replies have a bounded probe budget", function()
+	World(function(W)
+		local n = Cold(W, "Elector", "Olympus Oak", true)
+		local F, R = n.c.RelayFallback, n.c.Relay
+		n.c.rdb.council = { names = { dormant = "Dormant-" .. EU }, realm = n.c.group }
+		for i = 1, 36 do Saw(W, n, "Absent" .. i .. "-" .. EU, "Olympus Away " .. i) end
+		local original, attempts = n.chat.SendAddonMessage, {}
+		n.chat.SendAddonMessage = function(prefix, msg, dist, target)
+			if msg == "RE~1~P" then attempts[#attempts + 1] = target; return 12 end
+			return original(prefix, msg, dist, target)
+		end
+		W.Advance(1)
+		eq(#attempts, 0, "official relay gets its normal chance first")
+		eq(#W.Sent(n, "RL~P~RP~", "Dormant"), 1)
+		W.Advance(R.PING_WAIT + 30, 1)
+		eq(#attempts, F.NATIVE_ASKS, "a server-offline reply rotates candidates within the minute's budget")
+		local seen = {}
+		for _, target in ipairs(attempts) do assert(not seen[target]); seen[target] = true end
+		W.Advance(65, 5)
+		assert(#attempts > F.NATIVE_ASKS and #attempts <= F.NATIVE_ASKS * 2, "next minute makes bounded progress")
+		eq(#W.channel, 0)
+	end)
+end)
+
+test("cold provisional: two guilds in a native party elect each other with no Who search, saved list or report", function()
+	World(function(W)
+		local a = Cold(W, "Amber", "Olympus Amber", true)
+		local b = Cold(W, "Birch", "Olympus Birch", true)
+		for _, n in ipairs({ a, b }) do
+			local peer = n == a and b or a
+			n.groupCount = 2
+			n.units = { party1 = { name = peer.c.me, guild = peer.guild, faction = "Alliance" } }
+		end
+		W.Advance(2, 1)
+		for _, n in ipairs({ a, b }) do
+			local peer = n == a and b or a
+			eq(W.As(n, n.c.RelayFallback.IsElected, peer.c.me), true)
+			eq(#W.As(n, n.c.RelayFallback.Elected), 2)
+			eq(#W.Sent(n, "RE~1~P", peer.name), 1)
+			eq(n.c.Relay.IsSignedRelay(peer.c.me), false)
+		end
+		eq(#W.channel, 0)
+	end)
+end)
+
+test("cold provisional: a native raid excludes unqualified scope, opposing faction and unrelated guilds", function()
+	World(function(W)
+		local n = Cold(W, "Amber", "Olympus Amber", true)
+		local b = Cold(W, "Birch", "Olympus Birch", false, "CAMWOWEU2Realm1PvP")
+		n.groupCount, n.raid = 7, true
+		n.units = {
+			raid1 = { name = n.c.me, guild = n.guild, faction = "Alliance" },
+			raid2 = { name = b.c.me, guild = b.guild, faction = "Alliance" },
+			raid3 = { name = "West-CAMWOWUS1Realm1PvP", guild = "Olympus West", faction = "Alliance" },
+			raid4 = { name = "Else-CAMWOWEU1Realm1PvE", guild = "Olympus Else", faction = "Alliance" },
+			raid5 = { name = "Horde-" .. EU, guild = "Olympus Horde", faction = "Horde" },
+			raid6 = { name = "Empty-" .. EU, guild = "", faction = "Alliance" },
+			raid7 = { name = "Unknown-Unclassified", guild = "Olympus Unknown", faction = "Alliance" },
+		}
+		W.Advance(1)
+		eq(#W.Sent(n, "RE~1~P"), 1, "only the compatible federation peer received a probe")
+		eq(W.Sent(n, "RE~1~P", b.name)[1].target, b.c.me, "the other sub-realm receives its qualified whisper")
+		eq(W.As(n, n.c.RelayFallback.IsElected, b.c.me), true)
+		eq(W.As(n, n.c.RelayFallback.IsElected, b.name .. "-" .. EU), false, "namesake on our raw realm did not answer")
+	end)
+end)
+
 end
