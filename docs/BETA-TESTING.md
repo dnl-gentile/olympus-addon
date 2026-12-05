@@ -15,8 +15,7 @@ picker. A pending or revoked guild should see its approval status and have no ac
 conversation. Verify an ordinary member cannot enter the Captains or Lords rooms.
 
 The exact ID/name pairs are recorded in the US/AU table of the
-[pre-launch Blizzard API observations](https://mhuijskens.com/WoWForever/Api/) and in an
-[independent post-launch report](https://www.reddit.com/r/wowforever/comments/1y7an5h/blizzard_finally_responded_regarding_the_high/).
+[pre-launch Blizzard API observations](https://mhuijskens.com/WoWForever/Api/).
 Both IDs also occur in native guild rosters from four known PvE clients
 ([#76](https://github.com/dnl-gentile/olympus-addon/issues/76),
 [#79](https://github.com/dnl-gentile/olympus-addon/issues/79),

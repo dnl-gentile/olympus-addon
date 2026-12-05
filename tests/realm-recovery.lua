@@ -674,3 +674,69 @@ test("realm recovery exact PvE shards: reject contradictory raw names, native ID
 		eq(c.ns.realm, "?", conflict); eq(c.ns.group, "?", conflict); eq(c.ns.IsOwnAuthor(), false)
 	end
 end)
+
+test("realm recovery late contradiction: an exact native guild row disputes the active shipped shard", function()
+	local c = Client()
+	local rowRealm, reads = "CAMWOWUS1Realm5PvE", 0
+	c.guid = "Player-6923-00000001"
+	c:Emit("ADDON_LOADED", "Olympus"); c:Emit("PLAYER_LOGIN")
+	eq(c.ns.realm, rowRealm)
+	c.env.GetNumGuildMembers = function() return 40 end
+	c.env.GetGuildRosterInfo = function(i)
+		reads = reads + 1
+		if i == 37 then
+			return "Lida Fenn-" .. rowRealm, nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil, c.guid
+		end
+	end
+	c:Emit("GUILD_ROSTER_UPDATE")
+	eq(c.ns.realm, rowRealm)
+	rowRealm, reads = "CAMWOWEU1Realm5PvE", 0
+	c:Emit("GUILD_ROSTER_UPDATE")
+	eq(c.ns.realm, "?"); eq(c.ns.group, "?"); eq(c.ns.OwnForeverFamily(), nil); eq(c.ns.OnForever(), false)
+	eq(c.ns.db.nativeRealmNames[6923], false); eq(c.ns.rdb, c.ns.db.realms["?"])
+	eq(c.ns.IsOwnAuthor(), false); eq(c:Count("REALM_IDENTITY_CHANGED"), 1)
+	eq(reads, 1, "a stable roster position needs only our own row on subsequent updates")
+	eq(c:Count("INIT"), 1); eq(c:Count("LOGIN"), 1)
+end)
+
+test("realm recovery late contradiction: a native player lookup invalidates an already learned unlisted shard", function()
+	local c = Client()
+	c:Emit("ADDON_LOADED", "Olympus"); c:Emit("PLAYER_LOGIN")
+	local unknown = c.ns.rdb
+	c.env.GetNumGuildMembers = function() return 1 end
+	c.env.GetGuildRosterInfo = function()
+		return "Lida Fenn-" .. REALM, nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil, c.guid
+	end
+	c:Emit("GUILD_ROSTER_UPDATE")
+	eq(c.ns.realm, REALM); eq(c.ns.db.nativeRealmNames[8999], REALM)
+	c.profileRealm = "CAMWOWUS1Realm5PvE"
+	c:Emit("UNIT_NAME_UPDATE", "target"); eq(c.ns.realm, REALM)
+	c:Emit("UNIT_NAME_UPDATE", "player")
+	eq(c.ns.realm, "?"); eq(c.ns.group, "?"); eq(c.ns.rdb, unknown); eq(c.ns.OnForever(), false)
+	eq(c.ns.OwnForeverFamily(), nil); eq(c.ns.RealmScopeReady(), false); eq(c.ns.IsOwnAuthor(), false)
+	eq(c.ns.db.nativeRealmNames[8999], false)
+	c:Emit("GUILD_ROSTER_UPDATE"); c:Emit("PLAYER_ENTERING_WORLD")
+	eq(c:Count("REALM_IDENTITY_CHANGED"), 2); eq(c:Count("INIT"), 1); eq(c:Count("LOGIN"), 1)
+end)
+
+test("realm recovery late contradiction: independent native self identity remains checked after resolving", function()
+	for _, source in ipairs({ "own chat", "simultaneous player lookups" }) do
+		local c = Client()
+		c.profileRealm = REALM
+		c:Emit("ADDON_LOADED", "Olympus"); c:Emit("PLAYER_LOGIN")
+		eq(c.ns.realm, REALM)
+		local other = "CAMWOWUS1Realm5PvE"
+		if source == "own chat" then
+			c:Chat("Other Player-" .. other, "Player-8999-00000002")
+			eq(c.ns.realm, REALM)
+			c:Chat("Lida Fenn-" .. other, c.guid)
+		else
+			c.first, c.second = "Lida Fenn", REALM
+			c.profileRealm = other
+			c:Emit("UNIT_NAME_UPDATE", "player")
+		end
+		eq(c.ns.realm, "?", source); eq(c.ns.group, "?", source)
+		eq(c.ns.db.nativeRealmNames[8999], false); eq(c.ns.OnForever(), false)
+		eq(c:Count("INIT"), 1); eq(c:Count("LOGIN"), 1)
+	end
+end)

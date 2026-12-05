@@ -2,8 +2,8 @@ local _, ns = ...
 
 -- Forever realm IDs recorded before build 71037 stopped returning realm names.
 -- The original entries came from matching native name, realm ID and player GUID.
--- 6923/6929 match the pre-launch Blizzard directory and an independent post-launch
--- observation of both shards (sources and in-game checks in docs/BETA-TESTING.md).
+-- 6923/6929 come from the pre-launch Blizzard directory. In-game guild rosters
+-- independently verify their PvE family (sources in docs/BETA-TESTING.md).
 -- These identify realms only. Signed lists still establish every player's authority.
 ns.FOREVER_REALMS_BY_ID = {
 	[6794] = "CAMWOWUS1Realm1PvE",

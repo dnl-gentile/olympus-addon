@@ -158,7 +158,9 @@ local function RememberNativeRealm(id, realm)
 	if type(db.nativeRealmNames) ~= "table" then db.nativeRealmNames = {} end
 	local previous = db.nativeRealmNames[id]
 	-- A contradictory native observation cannot silently remap this server.
-	if ObservedFamily(id) and ForeverFamily(realm) ~= ObservedFamily(id) then db.nativeRealmNames[id] = false
+	local coarse = ObservedFamily(id)
+	local shipped = ns.FOREVER_REALMS_BY_ID and ns.FOREVER_REALMS_BY_ID[id]
+	if coarse and (ForeverFamily(realm) ~= coarse or (shipped and shipped ~= realm)) then db.nativeRealmNames[id] = false
 	elseif previous == nil then db.nativeRealmNames[id] = realm
 	elseif previous ~= realm then db.nativeRealmNames[id] = false end
 end
@@ -172,14 +174,19 @@ local function NativePlayerRealm(guid)
 	local first, second = UnitFullName("player")
 	first, second = NativeString(first), NativeString(second)
 	if not first or first == "" then return nil end
-	if ForeverRealmName(second) then return second end
-	if not guid or type(GetPlayerInfoByGUID) ~= "function" then return nil end
+	local unitRealm = ForeverRealmName(second) and second or nil
+	if not guid or type(GetPlayerInfoByGUID) ~= "function" then return unitRealm end
 	local ok, _, _, _, _, _, name, realm = pcall(GetPlayerInfoByGUID, guid)
 	name, realm = NativeString(name), NativeString(realm)
-	if not ok or not name or not realm then return nil end
-	realm = realm:gsub("[%s%-]", "")
-	if not ForeverRealmName(realm) then return nil end
-	if name:lower() == first:lower() or (second and name:lower() == (first .. " " .. second):lower()) then return realm end
+	if ok and name and realm then
+		realm = realm:gsub("[%s%-]", "")
+		if ForeverRealmName(realm) and (name:lower() == first:lower() or
+			(not unitRealm and second and name:lower() == (first .. " " .. second):lower())) then
+			if unitRealm and unitRealm ~= realm then return false end
+			return realm
+		end
+	end
+	return unitRealm
 end
 
 -- This realm's key, the same form the server uses in "Name-Realm" (no spaces or dashes).
@@ -194,16 +201,18 @@ local function NativeIdentity()
 	local native
 	if type(db) == "table" and type(db.nativeRealmNames) == "table" then native = db.nativeRealmNames[id] end
 	local known = native or shipped
-	if coarse and (ConflictingId(GetNativeRealmID, id) or ConflictingId(GetRealmID, id)
-		or native == false
-		or (native and (ForeverFamily(native) ~= coarse or (shipped and native ~= shipped)))) then return "?" end
+	-- Shards supported by ruleset evidence and newly learned shards are checked
+	-- against live self lookups even after a raw realm was selected.
+	local verify = coarse or (id and not shipped)
+	if verify and (ConflictingId(GetNativeRealmID, id) or ConflictingId(GetRealmID, id) or native == false
+		or (coarse and native and (ForeverFamily(native) ~= coarse or (shipped and native ~= shipped)))) then return "?" end
 	-- A currently qualified native player lookup also has to agree with any
 	-- direct realm name and older cached observation before we select a store.
 	local own
-	if coarse then
+	if verify then
 		own = NativePlayerRealm(guid)
-		if own and (ForeverFamily(own) ~= coarse or (known and known ~= own)
-			or (realm ~= "" and realm ~= "?" and realm ~= own)) then
+		if own == false or (own and ((coarse and ForeverFamily(own) ~= coarse) or (known and known ~= own)
+			or (realm ~= "" and realm ~= "?" and realm ~= own))) then
 			if type(db) == "table" then
 				if type(db.nativeRealmNames) ~= "table" then db.nativeRealmNames = {} end
 				db.nativeRealmNames[id] = false
@@ -213,17 +222,15 @@ local function NativeIdentity()
 	end
 	if realm ~= "" and realm ~= "?" then
 		RememberNativeRealm(id, realm)
-		if coarse and (ForeverFamily(realm) ~= coarse or (known and known ~= realm)) then return "?" end
-		return realm, coarse, coarse and guid
+		if verify and ((coarse and ForeverFamily(realm) ~= coarse) or (known and known ~= realm)) then return "?" end
+		return realm, coarse, (coarse or (id and ForeverRealmName(realm))) and guid
 	end
 	if native == false or (native and shipped and native ~= shipped) then return "?" end
-	if ForeverRealmName(known) then return known, coarse, coarse and guid end
+	if ForeverRealmName(known) then return known, coarse, guid end
 	if not id then return "?" end
-	if not coarse then own = NativePlayerRealm(guid) end
 	if own then
 		RememberNativeRealm(id, own)
-		if coarse and ForeverFamily(own) ~= coarse then return "?" end
-		return own, coarse, coarse and guid
+		return own, coarse, guid
 	end
 	if coarse then return "?", coarse, guid end -- a past character claim cannot identify this native server
 	local debts = ns.Debts
@@ -2898,7 +2905,7 @@ end
 -- only native observation is a ruleset. No raw name or db link is created.
 local function OwnIdentity()
 	local realm, family, guid = NativeIdentity()
-	return realm, family or (realm ~= "?" and ns.GroupOf(realm, ns.db)) or "?", guid
+	return realm, family or (realm ~= "?" and ns.GroupOf(realm, ns.db)) or "?", guid, realm == "?" and family or nil
 end
 
 function ns.RealmIdentityReady()
@@ -2929,14 +2936,14 @@ end
 -- changes scope without running those listeners (and their timers) twice.
 function ns.RecoverRealmIdentity()
 	if not ns.db or not ForeverClient() then return false end
-	local realm, group, guid = OwnIdentity()
+	local realm, group, guid, coarse = OwnIdentity()
 	local faction = ns.Faction()
 	if realm == ns.realm and group == ns.group and guid == ownScopeGUID and faction == ns.faction then return false end
 	if group == "?" and not ownScopeGUID then return false end
 	local oldRealm, oldGroup = ns.realm, ns.group
 	ns.faction = faction
 	ns.realm, ns.group, ownScopeGUID = realm, group, guid
-	ownScopeFamily = realm == "?" and guid and group
+	ownScopeFamily = coarse
 	ns.rdb = OpenStore(Stores(ns.db), ns.group)
 	MigrateCharacterScope(ns.db, ns.rdb)
 	ns.splitNames = nil
@@ -2973,17 +2980,19 @@ end
 ns.RegisterEvent("PLAYER_ENTERING_WORLD", NativeIdentityChanged)
 -- The native guild roster returns a name in field 1 and a GUID in field 17.
 -- A qualified row for this exact character can identify even an unlisted shard.
+local ownRosterIndex
 local function ObserveOwnRosterRealm()
-	if not awaitingRealmIdentity or not ForeverClient() or not GetNumGuildMembers or not GetGuildRosterInfo then return end
+	if (not awaitingRealmIdentity and not ownScopeGUID) or not ForeverClient() or not GetNumGuildMembers or not GetGuildRosterInfo then return end
 	local id, guid = NativeServerId()
-	if not id or (ownScopeGUID and guid ~= ownScopeGUID) or ConflictingId(GetNativeRealmID, id)
+	if not id or (ns.db and ns.db.nativeRealmNames and ns.db.nativeRealmNames[id] == false)
+		or (ownScopeGUID and guid ~= ownScopeGUID) or ConflictingId(GetNativeRealmID, id)
 		or ConflictingId(GetRealmID, id) then return end
 	local first, second = UnitFullName("player")
 	if SecretNative(first) or SecretNative(second) or type(first) ~= "string" or first == "" then return end
 	local surname = type(second) == "string" and second ~= "" and not ForeverRealmName(second) and second
 	local count = GetNumGuildMembers()
 	if SecretNative(count) or type(count) ~= "number" then return end
-	for i = 1, count do
+	local function Observe(i)
 		local name, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, rowGUID = GetGuildRosterInfo(i)
 		if NativeString(rowGUID) == guid then
 			name = NativeString(name)
@@ -2991,11 +3000,16 @@ local function ObserveOwnRosterRealm()
 			if name then short, realm = name:match("^(.+)%-([^%-]+)$") end
 			if ForeverRealmName(realm) and ((not surname and short == first) or
 				(surname and (short == first .. " " .. surname or short == first .. "-" .. surname))) then
-				RememberNativeRealm(id, NativePlayerRealm(guid))
 				RememberNativeRealm(id, realm)
 			end
+			ownRosterIndex = i
+			return true
 		end
 	end
+	-- A normal roster refresh needs one row. Search again only if the roster moved it.
+	if ownRosterIndex and ownRosterIndex <= count and Observe(ownRosterIndex) then return end
+	ownRosterIndex = nil
+	for i = 1, count do Observe(i) end
 end
 
 ns.RegisterEvent("GUILD_ROSTER_UPDATE", function()
@@ -3005,12 +3019,13 @@ end)
 ns.RegisterEvent("UNIT_NAME_UPDATE", function(unit) if unit == "player" then NativeIdentityChanged() end end)
 
 -- A normal chat event carries the server's sender identity and GUID separately
--- from its text. Only our exact native player GUID may supply our missing realm;
+-- from its text. Only our exact native player GUID may corroborate or dispute our realm;
 -- another sender, a body containing a realm, or an addon message supplies nothing.
 local function NativeOwnChat(_, sender, _, _, _, _, _, _, _, _, _, senderGUID)
-	if not awaitingRealmIdentity or not ForeverClient() then return end
+	senderGUID = NativeString(senderGUID)
+	if not senderGUID or (not awaitingRealmIdentity and senderGUID ~= ownScopeGUID) or not ForeverClient() then return end
 	local id, ownGUID = NativeServerId()
-	sender, senderGUID = NativeString(sender), NativeString(senderGUID)
+	sender = NativeString(sender)
 	if not id or not ownGUID or senderGUID ~= ownGUID or not sender then return end
 	local realm = sender:match("%-([^%-]+)$")
 	if not ForeverRealmName(realm) then return end
@@ -3049,8 +3064,7 @@ ns.RegisterEvent("ADDON_LOADED", function(name)
 	-- guilds span each other (PvP and PvP 2 in the beta) share them, any other realm keeps
 	-- its own. The stores v0.7.8-0.7.10 kept per realm are merged into their group's here.
 	ns.db = db
-	ns.realm, ns.group, ownScopeGUID = OwnIdentity()
-	ownScopeFamily = ns.realm == "?" and ownScopeGUID and ns.group
+	ns.realm, ns.group, ownScopeGUID, ownScopeFamily = OwnIdentity()
 	ns.faction = ns.Faction()
 	ns.Log("---- session %d, v%s, realm %s, census %s, %s ----", db.sessions, ns.VERSION, ns.realm, ns.group, ns.faction)
 	local R = OpenStore(Stores(db), ns.group)
