@@ -2054,6 +2054,46 @@ test("1.6.6 recruiting outbox: delayed failures never restore another failed att
 	end
 end)
 
+test("1.6.6 recruiting outbox: overlapping local failures do not spend a successful report's retry budget", function()
+	for _, successFirst in ipairs({ false, true }) do
+		local w, _, witness = RefusedReportWorld()
+		local callbacks = {}
+		witness.c.Comm.Whisper = function(_, text, _, _, _, done)
+			if not text:match("^NE~1~w~") then return false end
+			callbacks[#callbacks + 1] = done
+			return true
+		end
+		Recruit(w, World.GUILD, "Ivo Plain", "New Guy", 1)
+		w:ReadLog(witness)
+		local report = witness.c.rdb.recruits.out[1]
+		w:As(witness, witness.RR.Receive, "WHISPER", A1, "NE~1~l~" .. report.h)
+		for i = 2, witness.RR.RESEND_TRIES do
+			w.clock = w.clock + witness.RR.RESEND_GAP + 1
+			w:Presence()
+			eq(w:As(witness, witness.RR.Flush), 1)
+			eq(#callbacks, i)
+		end
+		local current = report.to[Key(A1)]
+		local at, login = current.w, current.l
+		if successFirst then w:As(witness, callbacks[4], true) end
+		for i = 1, 3 do
+			local index = successFirst and (4 - i) or i
+			w:As(witness, callbacks[index], false, "expired")
+		end
+		if not successFirst then w:As(witness, callbacks[4], true) end
+		eq(report.to[Key(A1)], current, "older failures preserve the latest successful attempt")
+		eq(current.n, 1, "only one of the four local jobs actually sent")
+		eq(current.w, at, "the last actual send keeps its cooldown")
+		eq(current.l, login, "failure accounting cannot change login ownership")
+		eq(Outbox(witness), 1, "a local success still waits for a keeper receipt")
+		eq(w:As(witness, witness.RR.Flush), 0, "the successful send is not retried early")
+		w.clock = w.clock + witness.RR.RESEND_GAP + 1
+		w:Presence()
+		eq(w:As(witness, witness.RR.Flush), 1, "local failures cannot exhaust the remote retry budget")
+		eq(report.to[Key(A1)].n, 2)
+	end
+end)
+
 -- Review of the 1.5.9 release (B5): a stay word (NE y) was taken from any witness a keeper could vouch for,
 -- the first "still in" won for good, and the keeper of that guild could not undo it: a plain guildmate of a
 -- keeper, or a census-named officer, could add 5 points to any recruit of his guild who had left. A keeper of
