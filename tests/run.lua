@@ -30807,7 +30807,8 @@ do
 		local reg = {}
 		assert(loadfile(ADDON_DIR .. "GamepadRegistry.lua"))("Olympus", reg)
 		assert(type(reg.GAMEPAD) == "table" and #reg.GAMEPAD >= 20, "the list")
-		eq(reg.GAMEPAD_CHECKED_BUILD, 70790, "Forever 1.60.1's build, the pins were checked on")
+		local fixtureBuild = assert(loadfile(ROOT .. "tests/fixtures/forever-api.lua"))().build
+		eq(reg.GAMEPAD_CHECKED_BUILD, fixtureBuild, "the registry pins match the native API fixture build")
 		local GUARDS = { gate = true, own = true, click = true, exempt = true, isolated = true }
 		local PAD = { park = true, inert = true, reload = true, stays = true }
 		local MOUSE = { install = true, on = true, nothing = true }
@@ -30878,7 +30879,7 @@ do
 			eq(G.Allowed("no-such-thing"), false)
 			eq(#w.errors, 1, "reported once"); assert(w.errors[1]:find("no-such-thing", 1, true), w.errors[1])
 			assert(G.StatusLine():find("not listed: no-such-thing", 1, true), G.StatusLine())
-			assert(G.StatusLine():find("integrations listed (checked on build 70790)", 1, true), G.StatusLine())
+			assert(G.StatusLine():find(("integrations listed (checked on build %d)"):format(fixtureBuild), 1, true), G.StatusLine())
 			-- Asked while the files load, before the error capture exists: reported the next time.
 			local early = {}
 			local w2 = NewGate(function(_, gns) gns.CaptureError = false end, style)
