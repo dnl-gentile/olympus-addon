@@ -535,10 +535,11 @@ test("realm recovery own census: native RP publication uses first-hand observati
 	end
 end)
 
-test("realm recovery PvE native shards: 6923 and 6929 select the census without inventing a player realm", function()
+test("realm recovery PvE native shards: family evidence alone selects the census without inventing a player realm", function()
 	for _, id in ipairs({ 6923, 6929 }) do
 		local unknown, pve, pvp = {}, {}, {}
 		local c = Client({ realms = { ["?"] = unknown, ForeverPvE = pve, ForeverPvP = pvp } })
+		c.ns.FOREVER_REALMS_BY_ID[id] = nil -- Exercise the family-only fallback without the exact directory entry.
 		c.guid = "Player-" .. id .. "-00000001"
 		c:Emit("ADDON_LOADED", "Olympus"); c:Emit("PLAYER_LOGIN")
 		eq(c.ns.group, "ForeverPvE"); eq(c.ns.rdb, pve)
@@ -555,10 +556,13 @@ test("realm recovery PvE native shards: 6923 and 6929 select the census without 
 	end
 end)
 
-test("realm recovery PvE chat picker: native 6923/6929 select only PvE across input modes", function()
+test("realm recovery PvE chat picker: native family alone selects only PvE across input modes", function()
 	local client = assert(loadfile(ROOT .. "tests/gamepad.lua"))("--debug")
 	for _, row in ipairs({ { 6923, false }, { 6929, true } }) do
-		local c, ns = client.Session(row[2], { surname = "Forrest", realmFrom = function() return "" end,
+		local c, ns = client.Session(row[2], { surname = "Forrest", realmFrom = function(n)
+			n.FOREVER_REALMS_BY_ID[row[1]] = nil -- Keep the raw realm unavailable for this fallback test.
+			return ""
+		end,
 			setup = function(state)
 				state.units.player.guid = "Player-" .. row[1] .. "-00000001"
 				state.env.GetRealmID = function() return 0 end
@@ -616,5 +620,57 @@ test("realm recovery native roster disputes conflicting qualified observations o
 		c:Emit("GUILD_ROSTER_UPDATE")
 		eq(c.ns.group, "?", conflict); eq(c.ns.realm, "?"); eq(c.ns.db.nativeRealmNames[8999], false)
 		eq(c:Count("REALM_IDENTITY_CHANGED"), 0)
+	end
+end)
+
+test("realm recovery exact PvE shards: pending, verified and revoked members retain regional policy in both input styles", function()
+	local model = assert(loadfile(ROOT .. "tests/gamepad.lua"))("--debug")
+	for _, row in ipairs({ { 6923, "CAMWOWUS1Realm5PvE", false }, { 6929, "CAMWOWUS2Realm3PvE", true } }) do
+		local id, realm, pad = unpack(row)
+		local c, ns = model.Session(pad, { surname = "Forrest", realmFrom = function() return "" end,
+			setup = function(state)
+				state.now = 1795000000
+				state.units.player.guid = "Player-" .. id .. "-00000001"
+				state.units.player.rankIndex = 4
+				state.env.GetRealmID = function() return 0 end
+				state.env.GetNativeRealmID = function() return 0 end
+				state.env.GetPlayerInfoByGUID = function() return nil end
+				state.roster = {
+					{ "Tester Forrest", "Member", 4, 60, "Warrior", "Elwynn Forest", "", "", true, 0, "WARRIOR" },
+					{ "Zeusmaster Moss", "Leader", 0, 60, "Mage", "Stormwind City", "", "", true, 0, "MAGE" },
+				}
+			end })
+		eq(ns.realm, realm); eq(ns.me, "Tester Forrest-" .. realm); eq(ns.group, "ForeverPvE")
+		eq(ns.db.nativeRealmNames, nil, "a directory entry never poses as a local observation")
+		eq(ns.RealmIdentityReady(), true); eq(ns.FederationProgram.Active(), true)
+		eq(ns.UI.ChatAccess(), "pending"); eq(ns.Channels.CanUse("A"), false)
+		local guild = c.units.player.guild
+		local approval = { k = "A", at = c.now - 5, guild = guild, gm = "Zeusmaster Moss-" .. realm, by = "Council Witness-" .. realm }
+		ns.rdb.verify = { list = { [ns.Fold(guild)] = approval } }
+		eq(ns.Verify.Status(guild), "verified"); assert(ns.Roster.Fresh())
+		eq(ns.FederationProgram.LocalEnrollment(), guild); eq(ns.UI.ChatAccess(), nil)
+		eq(ns.Channels.CanUse("A"), true); eq(ns.Channels.CanUse("C"), false); eq(ns.Channels.CanUse("L"), false)
+		assert(ns.ChatWindow.Open("A")); c.Switch(not pad); c.Advance(1)
+		eq(ns.UI.ChatAccess(), nil)
+		ns.Roster.complete = false
+		eq(ns.UI.ChatAccess(), "roster"); eq(ns.Channels.CanUse("A"), false)
+		ns.Roster.complete = true
+		approval.k = "R"
+		eq(ns.UI.ChatAccess(), "revoked"); eq(ns.Channels.CanUse("A"), false)
+	end
+end)
+
+test("realm recovery exact PvE shards: reject contradictory raw names, native IDs, cached realms and protected GUIDs", function()
+	for _, conflict in ipairs({ "realm", "lookup", "cache", "id", "protected" }) do
+		local c = Client()
+		c.guid = "Player-6923-00000001"
+		local other = "CAMWOWEU1Realm5PvE"
+		if conflict == "realm" then c.realm = other
+		elseif conflict == "lookup" then c.profileRealm = other
+		elseif conflict == "cache" then c.env.OlympusDB.nativeRealmNames = { [6923] = other }
+		elseif conflict == "id" then c.env.GetRealmID = function() return 6929 end
+		else c.env.issecretvalue = function(value) return value == c.guid end end
+		c:Emit("ADDON_LOADED", "Olympus"); c:Emit("PLAYER_LOGIN")
+		eq(c.ns.realm, "?", conflict); eq(c.ns.group, "?", conflict); eq(c.ns.IsOwnAuthor(), false)
 	end
 end)

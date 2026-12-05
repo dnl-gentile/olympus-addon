@@ -6,20 +6,28 @@ that a World of Warcraft client, gamepad flow or exchange between real players w
 
 ## Forever realm identity on native servers 6923 and 6929
 
-Log in on either affected server and open `/oly bug`. With blank realm APIs and both native
-realm IDs at zero, the GUID server should identify the census as `ForeverPvE`; the raw realm
-can still read `?`. Confirm the `chat rulesets:` diagnostic identifies PvE in mouse and
-gamepad modes. When chat access is available, check its picker targets PvE. Check that switching characters to another ruleset opens its own census.
-If the game later reports your exact character's qualified realm, the raw realm should update
-without another login. A different guildmate's qualified name cannot identify yours.
+Log in on either affected server and open `/oly bug`. With both native realm IDs at zero,
+the GUID server 6923 should resolve to `CAMWOWUS1Realm5PvE` and 6929 should resolve to
+`CAMWOWUS2Realm3PvE`. Both should show `ForeverPvE` as the census group. Compare the
+existing guild approval, switch between mouse and gamepad, and open the Chat tab. A verified
+ordinary member with a fresh roster should be able to use [Olympus] and choose PvE in its
+picker. A pending or revoked guild should see its approval status and have no access to the
+conversation. Verify an ordinary member cannot enter the Captains or Lords rooms.
 
-The two IDs occur in native guild rosters from four independently identified PvE clients:
-[#76](https://github.com/dnl-gentile/olympus-addon/issues/76),
+The exact ID/name pairs are recorded in the US/AU table of the
+[pre-launch Blizzard API observations](https://mhuijskens.com/WoWForever/Api/) and in an
+[independent post-launch report](https://www.reddit.com/r/wowforever/comments/1y7an5h/blizzard_finally_responded_regarding_the_high/).
+Both IDs also occur in native guild rosters from four known PvE clients
+([#76](https://github.com/dnl-gentile/olympus-addon/issues/76),
 [#79](https://github.com/dnl-gentile/olympus-addon/issues/79),
 [#110](https://github.com/dnl-gentile/olympus-addon/issues/110) and
-[#120](https://github.com/dnl-gentile/olympus-addon/issues/120). Blizzard confirms that guild
-membership is confined to one ruleset and faction in its
+[#120](https://github.com/dnl-gentile/olympus-addon/issues/120)).
+Blizzard documents that guild members share a ruleset and faction in its
 [Forever guide](https://news.blizzard.com/en-us/article/24315821/wow-foreverwhats-new-and-what-feels-familiar).
+
+On an unlisted shard, a qualified native guild roster row for the player's exact GUID and
+character name can identify the raw realm after login. Another player's row cannot. A
+conflict between independent native observations should leave the identity unresolved.
 
 ## Olympus 1.6.2 live check
 

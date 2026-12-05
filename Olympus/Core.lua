@@ -190,17 +190,19 @@ local function NativeIdentity()
 	local id, guid = NativeServerId()
 	local db = ns.db
 	local coarse = ObservedFamily(id)
+	local shipped = type(ns.FOREVER_REALMS_BY_ID) == "table" and ns.FOREVER_REALMS_BY_ID[id] or nil
 	local native
 	if type(db) == "table" and type(db.nativeRealmNames) == "table" then native = db.nativeRealmNames[id] end
+	local known = native or shipped
 	if coarse and (ConflictingId(GetNativeRealmID, id) or ConflictingId(GetRealmID, id)
 		or native == false
-		or (native and ForeverFamily(native) ~= coarse)) then return "?" end
+		or (native and (ForeverFamily(native) ~= coarse or (shipped and native ~= shipped)))) then return "?" end
 	-- A currently qualified native player lookup also has to agree with any
 	-- direct realm name and older cached observation before we select a store.
 	local own
 	if coarse then
 		own = NativePlayerRealm(guid)
-		if own and (ForeverFamily(own) ~= coarse or (native and native ~= own)
+		if own and (ForeverFamily(own) ~= coarse or (known and known ~= own)
 			or (realm ~= "" and realm ~= "?" and realm ~= own)) then
 			if type(db) == "table" then
 				if type(db.nativeRealmNames) ~= "table" then db.nativeRealmNames = {} end
@@ -211,12 +213,10 @@ local function NativeIdentity()
 	end
 	if realm ~= "" and realm ~= "?" then
 		RememberNativeRealm(id, realm)
-		if coarse and (ForeverFamily(realm) ~= coarse or (native and native ~= realm)) then return "?" end
+		if coarse and (ForeverFamily(realm) ~= coarse or (known and known ~= realm)) then return "?" end
 		return realm, coarse, coarse and guid
 	end
-	local shipped = type(ns.FOREVER_REALMS_BY_ID) == "table" and ns.FOREVER_REALMS_BY_ID[id] or nil
 	if native == false or (native and shipped and native ~= shipped) then return "?" end
-	local known = native or shipped
 	if ForeverRealmName(known) then return known, coarse, coarse and guid end
 	if not id then return "?" end
 	if not coarse then own = NativePlayerRealm(guid) end
