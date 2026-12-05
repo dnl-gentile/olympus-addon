@@ -14,7 +14,7 @@ local function World(fn)
 		RegisterEvent = function(event, f) w.events[event] = f end, IsMember = function() return w.member end,
 		Print = function(text) w.printed[#w.printed + 1] = text end,
 		UI = { Toggle = function() w.toggles = w.toggles + 1 end } }, { __index = ns })
-	c.IsHighCouncillor = function() return w.council == true end
+	c.IsOwnHighCouncillor = function() return w.council == true end
 	c.ViewAs = { Previewing = function() return w.preview == true end }
 	c.Watch = { CouncilDeskShown = function() return w.councilAllowed == true end }
 	c.UI.SelectTab = function(tab) w.selected = tab end

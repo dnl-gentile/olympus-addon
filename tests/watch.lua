@@ -4,6 +4,12 @@
 local ns, test, eq = ...
 local ROOT = (debug.getinfo(1, "S").source:sub(2):match("^(.*)tests[/\\]watch%.lua$")) or "./"
 
+-- Each simulated client resolves its own roles against its character on this known realm.
+local function BindOwnRoles(client)
+	client.IsOwnKingCharacter = function() return client.IsKingCharacter(client.me) end
+	client.IsOwnHighCouncillor = function() return client.IsHighCouncillor(client.me) end
+end
+
 local function WithWatch(fn)
 	local globals = { "GetGuildInfo", "IsInGuild", "UnitIsPlayer", "C_ChatInfo", "CreateFrame", "UIParent" }
 	local saved = {}
@@ -28,6 +34,7 @@ local function WithWatch(fn)
 
 		local c = setmetatable({ L = ns.L, db = {}, rdb = {}, me = "Officer-Realm", realm = "Realm", group = "RealmGroup",
 			faction = "Alliance", CAPTAIN_RANK = 1 }, { __index = ns })
+		BindOwnRoles(c)
 		c.Now = function() return w.epoch end
 		c.Data = { ServerTime = function() return w.epoch end }
 		c.FullName = function(name, realm)
@@ -2511,6 +2518,7 @@ local function WatchPeer(w, c, name, o)
 	o = o or {}
 	w.watchPeers, w.bus = w.watchPeers or {}, w.bus or {}
 	local p = setmetatable({ me = name, db = {}, rdb = {} }, { __index = c })
+	BindOwnRoles(p)
 	p.guild, p.rank = o.guild or "Olympus III", o.rank or 3
 	p.prints, p.handlers, p.timers = {}, {}, {}
 	p.IsMember = function() return true end

@@ -52,6 +52,7 @@ local function WithRoles(options, fn)
 			IsMember = function() return options.member ~= false end,
 			IsFederation = function(g) return type(g) == "string" and g:find("Olympus", 1, true) ~= nil end,
 			IsKingGuild = function(g) return g == "Olympus" end,
+			IsOwnHighCouncillor = function() return options.council == true end,
 			IsHighCouncillor = function() return options.council == true end,
 			CouncilTitle = function() return options.councilDept and { title = "Marshal", dept = options.councilDept } or nil end,
 			King = {

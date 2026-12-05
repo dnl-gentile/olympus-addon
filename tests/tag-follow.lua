@@ -175,6 +175,7 @@ local function World(fn)
 			c.KingsScreen = function() return cl.kingScreen == true end
 			c.GamepadUI = function() return w.gamepad == true end
 			c.IsKingCharacter = function(n) return w.king ~= nil and type(n) == "string" and Fold(c.FullName(n)) == Fold(w.king) end
+			c.IsOwnKingCharacter = function() return c.IsKingCharacter(c.me) end
 			c.KingCharacter = function() return w.king and (w.king:gsub("%-.*$", "")) or nil end
 			c.IsHighCouncillor = function(n) return type(n) == "string" and w.council[Fold(c.FullName(n))] == true end
 			c.IsSteward = function(n) return type(n) == "string" and w.stewards[Fold(c.FullName(n))] == true end

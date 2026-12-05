@@ -403,6 +403,38 @@ test("realm recovery own scope: verified council, king, treasury and quaestor ke
 	eq(ns.IsOwnHighCouncillor(), false)
 end)
 
+for _, role in ipairs({
+	{ "king", "IsKingCharacter", "IsOwnKingCharacter" },
+	{ "treasurer", "IsTreasurerCharacter", "IsOwnTreasurerCharacter" },
+	{ "quaestor", "IsQuaestorName", "IsOwnQuaestor" },
+	{ "queen", "IsQueenCharacter" },
+	{ "speedrunner", "IsSpeedrunnerName" },
+}) do
+	test("realm recovery own scope: qualified peer " .. role[1] .. " must match the signed region", function()
+		local c = Client()
+		c.guid = "Player-6936-00000001"
+		c:Emit("ADDON_LOADED", "Olympus"); c:Emit("PLAYER_LOGIN")
+		local ns, name, raw = c.ns, "Lida Fenn", "CAMWOWEU1Realm3RPPvP"
+		ns.Comm = { Handle = function() end }
+		ns.PlayerMenu = { Add = function() end }
+		setfenv(assert(loadfile(ROOT .. "Olympus/Workshop.lua")), c.env)("Olympus", ns)
+		local text = "HT1~17~ForeverRPPvP~0~^" .. role[1] .. "^Alliance^" .. name .. "-" .. raw
+		ns.Sign = { Plausible = function(sig) return sig == "ab" end,
+			Verify = function(bytes, sig) return bytes == text and sig == "ab" end }
+		eq(ns.Workshop.TakeTitles(text .. "~ab"), true)
+		local peer = ns[role[2]]
+		eq(peer(name .. "-CAMWOWEU2Realm8RPPvP"), true)
+		eq(peer(name .. "-CAMWOWUS1Realm3RPPvP"), false, "qualified peer from another region")
+		eq(peer(name .. "-CAMWOWEU1Realm3RP"), false)
+		eq(peer(name .. "-?"), false); eq(peer(name), false)
+		if role[3] then eq(ns[role[3]](), true, "own role from native login") end
+
+		c:Chat(name .. "-" .. raw, c.guid)
+		eq(ns.realm, raw)
+		eq(peer(name), true, "a known raw realm still qualifies a bare sender")
+	end)
+end
+
 test("realm recovery own scope: one rules timer tracks shipped titles and late native scope in TOC order", function()
 	for _, late in ipairs({ false, true }) do
 		local r = { rev = 2, on = true, at = 1796300000, versions = { "1.6.5" } }
