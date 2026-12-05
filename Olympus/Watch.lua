@@ -1622,7 +1622,7 @@ end
 local function AuthorHere()
 	local W = ns.Workshop
 	if type(W) ~= "table" then return false end
-	if type(W.IsAuthor) == "function" and W.IsAuthor() == true then return true end
+	if type(W.IsAuthor) == "function" then return W.IsAuthor() == true end
 	return type(W.IsAuthorName) == "function" and type(ns.me) == "string" and W.IsAuthorName(ns.me) == true
 end
 -- An addon version ("1.4.0", "1.2.5.1") not older than `since`; false for anything unreadable.
@@ -2633,9 +2633,9 @@ function Watch.CouncilDeskShown()
 	local WC = ns.WatchChat
 	if WC and WC.Barred and WC.Barred("powers") then return false end
 	local W = ns.Workshop
-	return (type(ns.IsKingCharacter) == "function" and ns.IsKingCharacter(ns.me) == true)
-		or (type(ns.IsHighCouncillor) == "function" and ns.IsHighCouncillor(ns.me) == true)
-		or (type(W) == "table" and type(W.IsAuthorName) == "function" and W.IsAuthorName(ns.me) == true)
+	return (type(ns.IsOwnKingCharacter) == "function" and ns.IsOwnKingCharacter() == true)
+		or (type(ns.IsOwnHighCouncillor) == "function" and ns.IsOwnHighCouncillor() == true)
+		or (type(W) == "table" and type(W.IsAuthor) == "function" and W.IsAuthor() == true)
 end
 
 -- The desk's pages show: an officer's (Watch.CanRead), the King and High Council's layout;

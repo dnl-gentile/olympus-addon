@@ -221,10 +221,10 @@ end
 function Filter.CanEdit()
 	if not ns.me or not ns.IsMember() then return false end
 	local WC = ns.WatchChat
-	if WC and not WC.missing and WC.Barred and WC.Barred("powers") and not ns.IsKingCharacter(ns.me) then return false end
+	if WC and not WC.missing and WC.Barred and WC.Barred("powers") and not ns.IsOwnKingCharacter() then return false end
 	local K = ns.King
 	if K and not K.missing and (K.IsKing() or K.IsSteward() or K.IsHand()) then return true end
-	return ns.IsHighCouncillor(ns.me)
+	return ns.IsOwnHighCouncillor()
 end
 
 local function Active()

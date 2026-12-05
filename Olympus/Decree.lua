@@ -189,7 +189,7 @@ function Decree.Scope(kind)
 	if not CROWN_ONLY[kind] then
 		-- (1.2.3, the author's yes) The High Council (the signed list) and the King's Hands (his
 		-- list or a Steward's) call the whole army to arms and muster it, as the Crown does.
-		if ns.IsMember() and ns.IsHighCouncillor(ns.me) == true then return "army", "council" end
+		if ns.IsMember() and ns.IsOwnHighCouncillor() == true then return "army", "council" end
 		local K = ns.King
 		if ns.IsMember() and K ~= nil and type(K.IsHandName) == "function" and K.IsHandName(ns.me) == true then return "army", "hand" end
 		if ns.IsMember() and GuildHeraldry(ns.me, GetGuildInfo("player")) then return "guild", "heraldry" end
@@ -198,7 +198,7 @@ function Decree.Scope(kind)
 		return "guild", "officer"
 	end
 	if not ns.IsMember() then return nil end
-	if ns.IsHighCouncillor(ns.me) == true then return "army", "council" end
+	if ns.IsOwnHighCouncillor() == true then return "army", "council" end
 	if ns.IsKingGuild(GetGuildInfo("player")) and ns.IsCrown() then return "army", "crown" end
 	-- (Guild verification, Verify.lua: an overdue guild's master decrees as an officer until verified.)
 	if ns.Roster.MyRank() == 0 and not (ns.MasterHeld and ns.MasterHeld(GetGuildInfo("player"))) then return "guild", "lord" end

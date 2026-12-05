@@ -1487,7 +1487,7 @@ end
 
 local lastId
 function H.SendDonors(force)
-	local treasurer = ns.IsTreasurerCharacter and ns.IsTreasurerCharacter(ns.me)
+	local treasurer = ns.IsOwnTreasurerCharacter and ns.IsOwnTreasurerCharacter()
 	if not treasurer and not ns.ArenaRoles.IsKing(ns.me) then return false, "who" end
 	-- (1.3.4) The King's book is not the treasury's: where the Treasurer's own word of the last
 	-- DONOR_TREASURER_DAYS is known, the King's client works out none (it only says his again,
@@ -1817,7 +1817,7 @@ end
 -- (King.IsKing). His honours switch on as anyone's; no letter comes, none is kept to read again.
 -- (1.2.3: each is marked told all the same, QueueLetter, so they switch on once, as anyone's.)
 function H.LetterToSender()
-	if ns.IsKingCharacter(ns.me) then return true end
+	if ns.IsOwnKingCharacter() then return true end
 	local K = ns.King
 	return type(K) == "table" and not K.missing and type(K.IsKing) == "function" and K.IsKing() == true
 end
@@ -2701,7 +2701,7 @@ end
 
 local donorTicker, oracleTicker
 function H.WatchRoles()
-	local treasurer = ns.IsTreasurerCharacter and ns.IsTreasurerCharacter(ns.me)
+	local treasurer = ns.IsOwnTreasurerCharacter and ns.IsOwnTreasurerCharacter()
 	if treasurer and not donorTicker then
 		donorTicker = ns.Every(H.DONOR_EVERY, "arena donors", function() H.SendDonors(true) end)
 		ns.After(60, "arena donors login", function() H.SendDonors(true) end)

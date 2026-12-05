@@ -437,7 +437,7 @@ table.insert(DETAIL_BUTTONS.realm, { "COUNCIL_ASK_BTN", function() ns.ShowDialog
 function UI.OpenIconPicker()
 	local PE = ns.ProfileEdit
 	if type(PE) == "table" and not PE.missing and type(PE.Open) == "function" then
-		if not ns.IsHighCouncillor(ns.me) then
+		if not ns.IsOwnHighCouncillor() then
 			ns.Print(L.COUNCIL_ICON_ONLY)
 			return false
 		end
@@ -446,7 +446,7 @@ function UI.OpenIconPicker()
 	return ns.Workshop.ShowIconPicker()
 end
 table.insert(DETAIL_BUTTONS.realm, { "COUNCIL_ICON_BTN", function() UI.OpenIconPicker() end,
-	shown = function() return ns.IsHighCouncillor(ns.me) end })
+	shown = function() return ns.IsOwnHighCouncillor() end })
 -- 1.1 (Fern's #28): an officer keeps the gear of the player he targets, in range (Inspect.lua).
 table.insert(DETAIL_BUTTONS.heraldry, 1, { "GEAR_BTN", function() ns.Inspect.InspectGear() end,
 	shown = function() return ns.IsMember() and ns.Roster.IsOfficer() end })

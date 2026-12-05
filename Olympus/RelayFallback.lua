@@ -69,6 +69,12 @@ local firstSeen = {}    -- (on a signed relay) registrant (lower) -> when its re
 local lastPublish = -math.huge
 local cache = { at = -math.huge }
 
+-- Older relay modules expose only the name-based probe for a known raw realm.
+local function OwnRelay(own, byName)
+	if type(own) == "function" then return own() end
+	return ns.realm ~= "?" and type(byName) == "function" and byName(ns.me)
+end
+
 local function Now() return ns.Now() end
 local function Lower(s) return type(s) == "string" and s:lower() or "" end
 local function Short(name) return type(name) == "string" and (ns.ShortName(name) or "") or "" end
@@ -194,7 +200,7 @@ end
 function F.Publish(now, force)
 	now = now or Now()
 	local R = ns.Relay
-	if not R.On() or not R.IsSignedRelay(ns.me) then return false end
+	if not R.On() or not OwnRelay(R.IsOwnSignedRelay, R.IsSignedRelay) then return false end
 	if not force and now - lastPublish < F.CANDIDATES_EVERY then return false end
 	local mine = Key(ns.me)
 	for _, n in ipairs(R.Names(false)) do
@@ -238,7 +244,7 @@ end
 
 local function WantsElection(now)
 	local R = ns.Relay
-	if type(R) ~= "table" or not R.On() or R.IsRelay(ns.me) then return false end
+	if type(R) ~= "table" or not R.On() or OwnRelay(R.IsOwnRelay, R.IsRelay) then return false end
 	if not serving and not F.Elector() then return false end
 	return R.SignedLive(now) == 0
 end
@@ -298,7 +304,7 @@ end
 -- (asker: who asks; a guild we serve already is never refused for being one too many.)
 local function Eligible(now, asker)
 	local R = ns.Relay
-	if R.IsRelay(ns.me) then return false, Short(ns.me) end
+	if OwnRelay(R.IsOwnRelay, R.IsRelay) then return false, Short(ns.me) end
 	local signed = R.SignedAnswered(now)
 	if signed then return false, signed end
 	Prune(now)
@@ -746,8 +752,8 @@ function F.Tick(now)
 	now = now or Now()
 	local R = ns.Relay
 	if type(R) ~= "table" or not R.On() then return end
-	if R.IsRelay(ns.me) then
-		if R.IsSignedRelay(ns.me) then Sample(now); F.Publish(now) end
+	if OwnRelay(R.IsOwnRelay, R.IsRelay) then
+		if OwnRelay(R.IsOwnSignedRelay, R.IsSignedRelay) then Sample(now); F.Publish(now) end
 		return
 	end
 	if serving then
@@ -793,7 +799,7 @@ end
 -- In fallback: no signed relay is live or answered, and this client serves or has elected one.
 function F.Active()
 	local R = ns.Relay
-	if type(R) ~= "table" or not R.On() or R.IsRelay(ns.me) then return false end
+	if type(R) ~= "table" or not R.On() or OwnRelay(R.IsOwnRelay, R.IsRelay) then return false end
 	local now = Now()
 	if R.SignedLive(now) > 0 then return false end
 	return serving ~= nil or #F.Elected(now) > 0

@@ -225,9 +225,14 @@ local function SameChar(a, b)
 end
 Treasury.SameChar = SameChar
 
+function Treasury.OwnTreasurer(guild)
+	if ns.realm == "?" then return ns.IsOwnTreasurer and ns.IsOwnTreasurer(guild) end
+	return ns.IsTreasurer(ns.me, guild)
+end
+
 -- The Treasurer himself (or the author's "Treasurer's view", from the Workshop).
 function Treasury.IsTreasurer()
-	if ns.IsMember() and ns.IsTreasurer(ns.me, GetGuildInfo("player")) then return true end
+	if ns.IsMember() and Treasury.OwnTreasurer(GetGuildInfo("player")) then return true end
 	return Treasury.DevView()
 end
 function Treasury.DevView()
@@ -331,7 +336,7 @@ end
 -- This character keeps a book of the treasury (the author's view: on his screen only). The
 -- Treasurer's mail character keeps one outside an Olympus guild too.
 local function RealKeeper()
-	if not (ns.IsMember() or ns.IsTreasurerMail(ns.me)) then return false end
+	if not (ns.IsMember() or (ns.realm == "?" and ns.IsOwnTreasurerMail() or (ns.realm ~= "?" and ns.IsTreasurerMail(ns.me)))) then return false end
 	return Treasury.IsKeeperName(ns.me, GetGuildInfo("player"))
 end
 Treasury.RealKeeper = RealKeeper
@@ -1343,7 +1348,7 @@ function Treasury.Consent()
 	local shares, k = ns.db and ns.db.keeperShares, nil
 	if type(shares) == "table" then k = shares[ConsentKey()] end
 	if k ~= nil then return k end
-	if ns.db and ns.IsMember() and ns.IsTreasurer(ns.me, GetGuildInfo("player")) then return ns.db.treasurerShares end
+	if ns.db and ns.IsMember() and Treasury.OwnTreasurer(GetGuildInfo("player")) then return ns.db.treasurerShares end
 	return nil
 end
 
@@ -1377,7 +1382,7 @@ function Treasury.SetConsent(on)
 	if not RealKeeper() then return ns.Print(L.TREASURER_ONLY) end
 	ns.db.keeperShares = type(ns.db.keeperShares) == "table" and ns.db.keeperShares or {}
 	ns.db.keeperShares[ConsentKey()] = on and true or false
-	if ns.IsTreasurer(ns.me, GetGuildInfo("player")) then ns.db.treasurerShares = on and true or false end
+	if Treasury.OwnTreasurer(GetGuildInfo("player")) then ns.db.treasurerShares = on and true or false end
 	ns.Print(on and L.TREASURER_SHARE_ON or L.TREASURER_SHARE_OFF)
 	if on then
 		Treasury.Share(true)
@@ -1521,7 +1526,7 @@ function Treasury.Message(b, parts)
 	-- (Konig's review of 1.1: TakeFlags). His keepers never do: they are the King's and his
 	-- Stewards' to set, from their own clients (Konig's review of 1.0.0), and the field stays "-"
 	-- (1.1: on the channel, the parts the book holds).
-	local mine = ns.IsTreasurer(ns.me, GetGuildInfo("player") or "") and SameChar(b.name or ns.me, ns.me)
+	local mine = Treasury.OwnTreasurer(GetGuildInfo("player") or "") and SameChar(b.name or ns.me, ns.me)
 	local flags = mine and FlagsWord() or "-"
 	local keepers = whole and "-" or ((showBalance and "1" or "0") .. (showRanking and "1" or "0") .. (showBook and "1" or "0") .. "@1")
 	local caps = { rank = Treasury.RANK_SENT, book = Treasury.BOOK_SENT, items = Treasury.ITEMS_SENT }
@@ -1647,7 +1652,7 @@ function Treasury.Share(force)
 	-- On the channel the army's part alone (1.1); the whole book by whisper to the King, his
 	-- Stewards and the keepers heard online (none of it while the switches show all of it).
 	local parts, all = Treasury.PublicParts()
-	if ns.IsTreasurer(ns.me, GetGuildInfo("player")) then Send(Treasury.LegacyMessage(parts), "treasury8") end
+	if Treasury.OwnTreasurer(GetGuildInfo("player")) then Send(Treasury.LegacyMessage(parts), "treasury8") end
 	Send(Treasury.Message(nil, not all and parts or nil), "treasury")
 	Treasury.Relay()
 	Treasury.SendPrivate()
@@ -1671,7 +1676,7 @@ end
 -- his account, with its yes and his.
 function Treasury.RelayedBooks()
 	local out = {}
-	if not RealKeeper() or not ns.IsTreasurer(ns.me, GetGuildInfo("player")) or not CanSend() then return out end
+	if not RealKeeper() or not Treasury.OwnTreasurer(GetGuildInfo("player")) or not CanSend() then return out end
 	local shares = type(ns.db.keeperShares) == "table" and ns.db.keeperShares or {}
 	for key, b in pairs(Books()) do
 		if type(b) == "table" and b.epoch == Treasury.EPOCH and b.opening ~= nil and type(b.lines) == "table"
@@ -1683,7 +1688,7 @@ function Treasury.RelayedBooks()
 end
 
 function Treasury.Relay(force)
-	if not RealKeeper() or not ns.IsTreasurer(ns.me, GetGuildInfo("player")) then return end
+	if not RealKeeper() or not Treasury.OwnTreasurer(GetGuildInfo("player")) then return end
 	local now = ns.Now()
 	if not force and now - lastRelay < Treasury.RELAY_EVERY then return end
 	lastRelay = now
@@ -2448,7 +2453,7 @@ Treasury.OnPrivate("TB", { from = function(s) return Treasury.KeeperByName(s) en
 Treasury.OnPrivate("TR", { from = function(s) return TreasurerPin(s) == 1 end, to = function() return Treasury.IsInsider() end,
 	send = function(to, msg)
 		local name = msg:match("^TR~([^~]+)~")
-		return CanSend() and ns.IsTreasurer(ns.me, GetGuildInfo("player")) and Insider(to) and name ~= nil and Treasury.IsOwnCharacter(name)
+		return CanSend() and Treasury.OwnTreasurer(GetGuildInfo("player")) and Insider(to) and name ~= nil and Treasury.IsOwnCharacter(name)
 			and ns.db.keeperShares and ns.db.keeperShares[OwnKey(name)] == true
 	end,
 	handle = function(...) Treasury.HandleRelay(...) end })
