@@ -942,6 +942,55 @@ test("1.2 matchmaking: three requests per search, a no moves to the next offer; 
 	MW.NoErrors(w)
 end)
 
+test("matchmaking location lease: reload, stop and newer privacy choices preserve the account preference", function()
+	local function setup(previous)
+		local w = World.New()
+		local c = MW.Client(w, "Lida Fenn", { pos = SEEKER, sharing = false })
+		c.db.shareLocation = previous
+		assert(c.Match.Start({ game = "d", kind = "c", share = true }))
+		eq(c.db.shareLocation, true, "the active search shares")
+		return w, c
+	end
+	for _, previous in ipairs({ "unset", "off", "on" }) do
+		local before
+		if previous ~= "unset" then before = previous == "on" end
+		local w, c = setup(before)
+		local changes = #c.sharingSet
+		MW.Reload(w, c)
+		eq(c.db.shareLocation, before, "restored at login: "..previous)
+		eq(#c.sharingSet, changes, "recovery is silent")
+		MW.Reload(w, c)
+		eq(c.db.shareLocation, before, "a second login does not change the choice")
+		local _, stopped = setup(before)
+		stopped.Match.Stop()
+		eq(stopped.db.shareLocation, before, "normal stop: "..previous)
+	end
+	for _, finish in ipairs({ "stop", "reload" }) do
+		for _, choice in ipairs({ true, false }) do
+			local w, c = setup(nil)
+			c.ns.Layers.SetSharing(choice)
+			eq(c.Match.View().state == "search", choice, "turning off location ends the search")
+			if not choice then
+				w:Run(30)
+				eq(#w:Sent{ from = c, type = "AM", dist = "CHANNEL" }, 1, "only the first location query was sent")
+			end
+			if finish == "stop" then c.Match.Stop() else MW.Reload(w, c) end
+			eq(c.db.shareLocation, choice, "the player's later choice survives "..finish)
+		end
+	end
+	local w = World.New()
+	local c = MW.Client(w, "Lida Fenn", { pos = SEEKER, sharing = false })
+	c.db.arenaMatch = { searchSharingWas = "off" }
+	c.db.shareLocation = true
+	c.ns.Fire("LOGIN")
+	eq(c.db.shareLocation, false, "login recovers the lease even when realm INIT is deferred")
+	assert(c.Match.Start({ game = "d", kind = "c", share = true }))
+	c.ns.Fire("INIT")
+	eq(c.db.shareLocation, true, "late INIT preserves a new active search")
+	c.Match.Stop()
+	eq(c.db.shareLocation, false)
+end)
+
 test("1.2 matchmaking: a lie ends the match, is not counted and skips that name for 24 h, after a reload too: a searcher's cell too fast, a zone answer from another zone", function()
 	local w, a, b = Pair({ findable = false })
 	-- Parric searches (his answer carries his cell, 16/50), then Lida.
