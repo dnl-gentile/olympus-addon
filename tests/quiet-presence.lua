@@ -793,6 +793,20 @@ test("quiet presence automatic announcements: our relay's queued reporter copies
 		Flush()
 		assert(Count("CR", "WHISPER") >= 2, "the complete visible claim used multiple envelopes")
 
+		-- This hand-off to our own relay finishes in memory before the reporter's
+		-- actual whisper runs. A withheld tombstone still has to reach that reporter.
+		wipe(links)
+		c.db.alts.at = c.db.alts.at + 1
+		local removal = "RM~P~Linked-Realm~AL~" .. c.db.alts.at .. "~-~"
+		timers["alt claim"]()
+		Quiet(true)
+		Flush()
+		eq(Count(removal), 0)
+		Quiet(false)
+		timers["alt claim"]()
+		Flush()
+		eq(Count(removal), 1, "a withheld self-relay withdrawal remains due")
+
 		R.IsOwnSignedRelay = function() return true end
 		R.IsSignedRelay = function(name) return c.ShortName(name) == "Ferry" end
 		R.Names = function() return { "Ferry" } end

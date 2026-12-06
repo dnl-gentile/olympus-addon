@@ -582,6 +582,15 @@ function Alts.Send(force, manual)
 	local receipt, finish
 	if options and role == "-" then
 		local pending, complete = 1, true
+		local previous, routed = a.told[key], a.church[key]
+		options = { guard = function()
+			if Visible() then return true end
+			-- Our own relay can accept this locally before a physical reporter
+			-- copy is checked. Keep that same unlink due after privacy ends.
+			complete = false
+			if a.at == at and a.told[key] == at then a.told[key], a.church[key] = previous, routed end
+			return false
+		end }
 		finish = function(sent)
 			complete = complete and sent
 			pending = pending - 1
