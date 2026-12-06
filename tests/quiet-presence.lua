@@ -586,3 +586,169 @@ test("private presence: a guildmate's census counts its guild leader offline whi
 	ns.Roster.Scan() -- (the harness's roster again, for the tests after this one)
 	if not ok then error(err, 0) end
 end)
+
+-- Each scene loads the real announcement modules after Comm and drives its native-send
+-- boundary. Only client observations, login/timer delivery and the endpoint are supplied.
+local function WithAnnouncementQueue(fn)
+	local channel, info, dialogs = GetChannelName, C_ChatInfo, StaticPopupDialogs
+	local ok, err = pcall(function()
+		AsCouncillor(function()
+			GetChannelName = function() return 5 end
+			local c = FreshComm()
+			local sent, login, timers = {}, {}, {}
+			c.db, c.rdb = {}, {}
+			c.me, c.realm = "Linked-Realm", "Realm"
+			c.IsMember, c.SharedToolsHere, c.SharedPeerAllowed = function() return true end, function() return true end, function() return true end
+			c.OnForever = function() return false end
+			c.Relay = { On = function() return false end }
+			c.Comm.loginAt = c.clock - 1000
+			c.Comm.JoinChannel()
+			local function Native(_, msg, dist, to)
+				sent[#sent + 1] = { msg = msg, dist = dist, to = to }
+			end
+			C_ChatInfo.SendAddonMessage, C_ChatInfo.SendAddonMessageLogged = Native, Native
+			c.On = function(event, cb) if event == "LOGIN" then login[#login + 1] = cb end end
+			c.After = function(_, name, cb) timers[name] = cb end
+			c.Every = c.After
+			c.Fire = function() end
+			StaticPopupDialogs = setmetatable({}, { __index = dialogs })
+			for _, file in ipairs({ "Alts", "Board", "Groups" }) do
+				assert(loadfile(ROOT .. "Olympus/" .. file .. ".lua"))("Olympus", c)
+			end
+			for _, cb in ipairs(login) do cb() end
+			local function Flush()
+				for _ = 1, 64 do c.Comm.Pump() end
+			end
+			local function Count(prefix, dist)
+				local n = 0
+				for _, m in ipairs(sent) do
+					if m.msg:sub(1, #prefix) == prefix and (not dist or m.dist == dist) then n = n + 1 end
+				end
+				return n
+			end
+			fn(c, timers, Flush, Count)
+		end)
+	end)
+	GetChannelName, C_ChatInfo, StaticPopupDialogs = channel, info, dialogs
+	if not ok then error(err, 0) end
+end
+
+test("quiet presence automatic announcements: linked alt login, keeper and guild sends, with a pending removal", function()
+	WithAnnouncementQueue(function(c, timers, Flush, Count)
+		c.group = "ForeverPvE"
+		c.Church = { Role = function() return "A" end, KeepersOnline = function() return { { name = "Keeper-Realm" } } end }
+		c.db.alts = { at = c.clock, links = { ["linked-realm"] = { name = c.me, main = "Main-Realm" } } }
+		local claim = assert(timers["alt claim"])
+		Quiet(true)
+		claim()
+		eq(c.Comm.QueueSize(), 0, "privacy at login stops admission on every route")
+		Quiet(false)
+		claim()
+		eq(c.Comm.QueueSize(), 3, "the channel, guild and keeper accepted a claim")
+		Quiet(true)
+		Flush()
+		eq(Count("AL~"), 0, "a switch after admission prevents every native send")
+		Quiet(false)
+		c.clock = c.clock + c.Alts.EVERY + 1
+		claim()
+		Flush()
+		for _, dist in ipairs({ "CHANNEL", "GUILD", "WHISPER" }) do eq(Count("AL~", dist), 1, dist) end
+
+		-- Another character of the account already removed the link. This character
+		-- still owes its own one-time withdrawal, even if the first queued copy is held.
+		c.db.alts.links = {}
+		c.db.alts.at = c.db.alts.at + 1
+		claim()
+		Quiet(true)
+		Flush()
+		eq(Count("AL~"), 3)
+		Quiet(false)
+		c.clock = c.clock + c.Alts.EVERY + 1
+		claim()
+		Flush()
+		eq(Count("AL~"), 6, "the unannounced removal is retried on all three routes")
+		claim()
+		Flush()
+		eq(Count("AL~"), 6, "the removal was delivered once")
+		c.db.alts.links["linked-realm"] = { name = c.me, main = "Main-Realm" }
+		c.db.alts.at = c.db.alts.at + 1
+		Quiet(true)
+		c.db.alts.offers = {}
+		assert(c.Alts.Remove("Main-Realm"))
+		Flush()
+		eq(Count("AL~", "CHANNEL"), 3, "the player can explicitly remove a link while private")
+	end)
+end)
+
+test("quiet presence automatic announcements: scheduled group renewals and board replies, explicit posts and expiry", function()
+	WithAnnouncementQueue(function(c, timers, Flush, Count)
+		local G, B = c.Groups, c.Board
+		G.GroupMembers = function() return { { name = "Friend-Realm", class = "MA" } } end
+		B.random = function(a) return a or 0 end
+		Quiet(true)
+		assert(G.Post("D", "DM", nil, "113", "my note"))
+		Flush()
+		eq(Count("GL~", "CHANNEL"), 1, "explicit listing")
+		eq(Count("GM~", "CHANNEL"), 1, "its composition")
+		c.clock = c.clock + G.Mine().every * 60 + 1
+		timers.groups()
+		B.HandleAsk("CHANNEL", "Reader-Realm", "GQ~")
+		if timers["board answer"] then timers["board answer"]() end
+		eq(c.Comm.QueueSize(), 0, "no automatic renewal or answer enters the queue during privacy")
+		Quiet(false)
+		c.clock = c.clock + G.Mine().every * 60 + 1
+		timers.groups()
+		B.HandleAsk("CHANNEL", "Another-Realm", "GQ~")
+		assert(timers["board answer"])()
+		eq(c.Comm.QueueSize(), 4, "both messages are queued on each route")
+		Quiet(true)
+		Flush()
+		eq(Count("GL~"), 1, "no queued renewal or reply leaves")
+		eq(Count("GM~"), 1)
+		Quiet(false)
+		c.clock = c.clock + G.Mine().every * 60 + 1
+		timers.groups()
+		B.HandleAsk("CHANNEL", "Next-Realm", "GQ~")
+		timers["board answer"]()
+		Flush()
+		for _, word in ipairs({ "GL~", "GM~" }) do
+			eq(Count(word, "CHANNEL"), 2, "renewal resumes")
+			eq(Count(word, "WHISPER"), 1, "answer resumes")
+		end
+		Quiet(true)
+		c.clock = c.clock + 86400
+		timers.groups()
+		Flush()
+		eq(G.Mine(), nil, "the listing expires locally")
+		eq(Count("GX~"), 0, "an automatic close does not announce us")
+		assert(G.Post("D", "DM", nil, "113", "my next note"))
+		Flush()
+		assert(G.Close())
+		Flush()
+		eq(Count("GX~"), 1, "an explicit close is sent")
+	end)
+end)
+
+test("quiet presence automatic announcements: the real relay envelopes of a group renewal stop at dispatch", function()
+	WithAnnouncementQueue(function(c, timers, Flush, Count)
+		assert(loadfile(ROOT .. "Olympus/Relay.lua"))("Olympus", c)
+		c.OnForever = function() return true end
+		c.Relay.On = function() return true end
+		c.Relay.Pick = function() return "Ferry-Realm", true end
+		c.Groups.GroupMembers = function() return { { name = "Friend-Realm", class = "MA" } } end
+		assert(c.Groups.Post("D", "DM", nil, "113", "my note"))
+		Flush()
+		local gl, gm = Count("RL~L~GL~", "WHISPER"), Count("RL~P~GM~", "WHISPER")
+		eq(gl, 1); eq(gm, 1)
+		local guild = Count("RG~L~", "GUILD")
+		eq(guild, 1, "the logged listing also reached our guild")
+		c.clock = c.clock + c.Groups.Mine().every * 60 + 1
+		timers.groups()
+		assert(c.Comm.QueueSize() >= 3, "queued a guild copy and relay whispers")
+		Quiet(true)
+		Flush()
+		eq(Count("RL~L~GL~", "WHISPER"), gl)
+		eq(Count("RL~P~GM~", "WHISPER"), gm)
+		eq(Count("RG~L~", "GUILD"), guild)
+	end)
+end)
