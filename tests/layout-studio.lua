@@ -429,62 +429,33 @@ for _, boundary in ipairs({ "Views.Render", "UI.Layout" }) do
 	end)
 end
 
-test("layout studio: separate FxLab controls edit the actual Olympus header through its public handle", function()
-	client = client or assert(loadfile(root .. "tests/gamepad.lua"))("--debug")
-	local C, ns = client.Session(false)
-	C.loadedAddOns.OlympusFxLab, C.addOnTitles.OlympusFxLab = true, "Olympus FX Lab"
-	local lab, saved = {}, {}
-	for _, file in ipairs({ "OlympusFxLab", "StudioModel", "StudioArtwork", "StudioEditor" }) do
-		local chunk = assert(loadfile(root .. "tools/fxlab/OlympusFxLab/" .. file .. ".lua"))
-		setfenv(chunk, C.env)("OlympusFxLab", lab)
-	end
+test("layout studio: the public handle edits and restores the actual Olympus header without editor source", function()
+	local C, _, api, ns = session(true)
 	assert(ns.UI.SelectTab("realm"))
-	-- The actual tool registers itself on the first open and respects the public consent flow.
-	eq(lab.OpenStudio(saved), false)
+	local nodes, why = api:GetLayoutNodes()
+	eq(nodes, nil); eq(why, "permission")
 	ns.Consent.Choose("api:olympusfxlab", true)
-	assert(lab.OpenStudio(saved))
-	local shell, tool = assert(client.Main(C)), assert(C.env.OlympusFxLabStudio)
+	local shell = assert(client.Main(C))
 	local id = "main." .. shell.style .. ".total"
-	local function widget(predicate)
-		for _, w in ipairs(C.created) do
-			local p = w
-			while p and p ~= tool do p = p:GetParent() end
-			if p and predicate(w) then return w end
-		end
-		error("missing visible editor control")
-	end
-	local query = widget(function(w) return w.kind == "EditBox" and w:IsVisible() and w:GetScript("OnTextChanged") end)
-	query:SetText(id)
-	C.Fire1(query, "OnTextChanged")
-	local tree = widget(function(w) return w.kind == "Button" and w:IsVisible() and rawget(w, "id") == id end)
-	C.Click(tree)
-	local function enter(label, value)
-		local title = widget(function(w) return w.kind == "FontString" and w:IsVisible() and w:GetText() == label end)
-		local parent, y = title:GetParent(), select(5, title:GetPoint())
-		local field = widget(function(w)
-			return w.kind == "EditBox" and w:IsVisible() and w:GetParent() == parent and select(5, w:GetPoint()) == y + 4
-		end)
-		field:SetText(tostring(value))
-		C.Fire1(field, "OnEnterPressed")
-	end
-	local function click(label)
-		C.Click(widget(function(w) return w.kind == "Button" and w:IsVisible() and w:GetText() == label end))
-	end
+	local found = false
+	for _, node in ipairs(assert(api:GetLayoutNodes())) do if node.id == id then found = true end end
+	eq(found, true, "the public inspector captures the actual native header")
+	local originalWidth = shell.total:GetWidth()
 	local originalX = select(4, shell.total:GetPoint())
-	enter("Width", 173)
+	assert(api:PreviewLayout({ { id = id, width = 173, dx = 12 } }))
 	eq(shell.total:GetWidth(), 173)
-	enter("Offset X", 12)
 	eq(select(4, shell.total:GetPoint()), originalX + 12)
-	click("Save layout")
-	assert(saved.studio and saved.studio.profile, "tool saved the portable profile")
+	assert(api:CommitLayout())
 	eq(ns.db.layoutStudio.patches[id].width, 173)
-	enter("Width", 141)
+	eq(assert(api:GetLayoutState()).committed[id].width, 173)
+	assert(api:PreviewLayout({ { id = id, width = 141, dx = 12 } }))
 	eq(shell.total:GetWidth(), 141)
-	click("Cancel edits")
+	assert(api:CancelLayout())
 	eq(shell.total:GetWidth(), 173)
 	eq(select(4, shell.total:GetPoint()), originalX + 12)
-	lab.CloseStudio()
-	eq(tool:IsShown(), false)
+	assert(api:ResetLayout())
+	eq(shell.total:GetWidth(), originalWidth)
+	eq(select(4, shell.total:GetPoint()), originalX)
 end)
 
 test("layout studio: classic and HD council bulletins retain separate visual profiles", function()

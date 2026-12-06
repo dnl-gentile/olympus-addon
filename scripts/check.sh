@@ -9,6 +9,9 @@ if ! command -v luajit >/dev/null 2>&1; then
 	exit 127
 fi
 
+printf 'Checking public source privacy...\n'
+bash scripts/check-private-paths.sh
+
 printf 'Checking Lua syntax...\n'
 check_tmp=$(mktemp -d)
 trap 'rm -rf "$check_tmp"' EXIT
@@ -140,9 +143,9 @@ if [ -f scripts/make-farkle-art.py ]; then
 	fi
 fi
 
-if [ -f tools/fxlab/tests/run.lua ]; then
-	printf 'Checking the standalone FX Lab panel designer...\n'
-	luajit tools/fxlab/tests/run.lua
+if [ -f tests/private-source-guard.sh ]; then
+	printf 'Checking the private-source index guard...\n'
+	bash tests/private-source-guard.sh
 fi
 
 printf 'All repository checks passed.\n'

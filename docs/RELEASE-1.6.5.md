@@ -21,7 +21,7 @@ Run `bash scripts/check.sh` on the final integrated commit, then package that ex
 
 The new realm regressions execute Core itself, preserve one INIT/LOGIN, and check late native self-identity sources. Data regressions exercise the actual selected saved store, scheduled callbacks, queued permits and cross-context witness isolation. Chat regressions exercise actual receiving handlers, membership retries and held relay guards. Each bug regression was checked against its original source in a scratch or temporarily restored copy. Simulated known-realm clients bind their own-role checks to their own actor, and the player-menu fixture distinguishes an outsider's native guild from the current player's guild; existing assertions are retained.
 
-Legacy tithe protocol tests may explicitly opt in only to exercise retained authorization and pacing; policy tests use production defaults. The gamepad pass covers registered native UI integrations. Standalone FX Lab checks run separately as part of the check script.
+Legacy tithe protocol tests may explicitly opt in only to exercise retained authorization and pacing; policy tests use production defaults. The gamepad pass covers registered native UI integrations. Public layout-bridge checks remain in the addon suite. Standalone editor checks run in its separate private workspace.
 
 The API fixture was regenerated from the Windows client's native 1.60.1.71309 UI export, and all ten registry source pins matched. CI installs Pillow for both texture checks and uses the existing 512-MiB collection watermark; every test still runs with the interpreter and without a filter.
 
@@ -31,7 +31,7 @@ The API fixture was regenerated from the Windows client's native 1.60.1.71309 UI
 2. In two enrolled guilds, test chat with both caretakers offline and authenticated officials online. Distinct lines should arrive once after a valid fresh witness. Stale, revoked or ordinary rank-2 members must remain unable to attest. A local successful send is not proof of remote receipt.
 3. Keep old reminder preferences enabled and check login, mailbox, trade and incoming legacy overdue notices. No automatic tithe prompt or mandatory collection should appear; retained receipts and manual contribution history should remain.
 4. Inspect Council chat marks, the Council/news view and event permissions at normal and alternate UI scales. Test covered identities and chatmarks off/on.
-5. Install the matching separate FX Lab ZIP, grant consent, and exercise `/fxlab interface` and `/fxlab panels`. Check mouse drag/resize, local save/reload, profile export/import and cancel. Enter combat, switch gamepad/mouse and revoke consent: normal UI must return without granting access elsewhere.
+5. For authorized editor testers, install the matching privately distributed FX Lab package, grant consent, and exercise `/fxlab interface` and `/fxlab panels`. Check mouse drag/resize, local save/reload, profile export/import and cancel. Enter combat, switch gamepad/mouse and revoke consent: normal UI must return without granting access elsewhere. The public addon package contains only the bridge.
 
 ## Deliberately separate review
 
