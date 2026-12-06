@@ -1079,8 +1079,18 @@ end
 
 -- The last hop on this client: the message as if it had come on the channel from its origin.
 local function Deliver(origin, text, logged)
+	-- An unsigned guild hand-over transports content, not a new proof of its author.
+	-- Keep its dedupe separate so it cannot hide the same word's authenticated copy.
+	local identity = origin
+	local kind = text:sub(1, 2)
+	local authority = kind == "T1" or kind == "O1" or kind == "O2" or kind == "V1" or kind == "V4"
+		or kind == "CG" or kind == "CX" or kind == "R2" or kind == "LS" or text:match("^C%w+:%d+:")
+	if authority and not Relay.OriginVouched(origin) then
+		local witness = Relay.WitnessOrigin(origin)
+		identity = origin .. "\031" .. (witness or "?")
+	end
 	-- (1.5.4) The King's crown again (him standing still: the same words every 20 s) renews it.
-	if Seen(origin, text) and not (text:match("^T1~P~") and Crown(origin, text)) then return false end
+	if Seen(identity, text) and not (text:match("^T1~P~") and Crown(origin, text)) then return false end
 	-- (The review of the 1.5.4 candidate.) A layer word (L1, L0: GUILD_TOO) reaches the origin's
 	-- guildmates twice: his own copy over GUILD names him plain (OwnGuild), the relay's copy as the
 	-- relay's client stamped him, "Name-<its sub-realm>". Layers counted him twice, and a reporter
@@ -1089,7 +1099,7 @@ local function Deliver(origin, text, logged)
 	-- too (Relay.Out: hop 3 from the sender himself, and the relay's copy): a guildmate on another
 	-- sub-realm than the relay's was shown twice, his reporter handed the relay's copy to the guild
 	-- under the relay's stamp, and the sender saw his own line come back under it.
-	if (GuildRoute(text) == "too" or logged) and origin:find("-", 1, true) and Seen(ns.ShortName(origin), text) then return false end
+	if identity == origin and (GuildRoute(text) == "too" or logged) and origin:find("-", 1, true) and Seen(ns.ShortName(origin), text) then return false end
 	stats.delivered = stats.delivered + 1
 	ns.Comm.Inject("CHANNEL", origin, text, logged)
 	return true
@@ -3697,6 +3707,33 @@ function Relay.HopTrusted()
 	if hop == "O" then return false end
 	if hop == "M" or hop == "X" or hop == "T" then return hopSender ~= nil and Relay.IsSignedRelay(hopSender) end
 	return true
+end
+-- Provenance for effects which grant powers or promote a census source's authority.
+-- G is deliberately still a transport hop for ordinary reporters and logged chat. Its
+-- native guild sender cannot, however, lend another character's privileges by writing
+-- that character's name inside RG. Existing signatures are checked by their own handlers.
+function Relay.OriginVouched(origin)
+	if type(origin) ~= "string" or origin == "" then return false end
+	if hop == nil then return true end -- a native channel/whisper, not an envelope
+	if type(hopSender) ~= "string" or hopSender == "" then return false end
+	local a, b = ns.FullName(origin), ns.FullName(hopSender)
+	if Lower(a) == Lower(b) then return true end
+	-- Forever stamps a name with the listener's sub-realm. Equivalence requires
+	-- the same full character name, known family AND region, never a substring.
+	if ns.splitNames and Lower(ns.ShortName(a)) == Lower(ns.ShortName(b)) then
+		local ar, br = ns.RealmOf(a), ns.RealmOf(b)
+		local af = ns.ForeverFamily and ns.ForeverFamily(ar)
+		local bf = ns.ForeverFamily and ns.ForeverFamily(br)
+		local region = Relay.RegionOf(ar)
+		if af and af == bf and region and region == Relay.RegionOf(br) then return true end
+	end
+	if hop == "M" or hop == "X" or hop == "T" or hop == "G" then return Relay.IsSignedRelay(hopSender) end
+	return false
+end
+-- Unattested origins carried by one guildmate are one witness, not many people.
+function Relay.WitnessOrigin(origin)
+	if Relay.OriginVouched(origin) then return origin end
+	return type(hopSender) == "string" and hopSender ~= "" and hopSender or nil
 end
 function Relay.MeshPeer(name)
 	local key = Lower(ns.ShortName(name or ""))

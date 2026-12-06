@@ -7577,6 +7577,7 @@ local function RelayWorld(me, guild, relayFile, secondRelay)
 end
 Harness.RelayWorld = RelayWorld -- (1.5.4: the Chat tab's link tests, tests/chat-item-links.lua)
 
+assert(loadfile(ROOT .. "tests/relay-origin-provenance.lua"))(ns, test, eq, { RelayWorld = RelayWorld, addon = ADDON_DIR })
 assert(loadfile(ROOT .. "tests/census-relay.lua"))(ns, test, eq, { RelayWorld = RelayWorld, addon = ADDON_DIR })
 -- 1.6.0: a guild named as a comparison with Olympus, with mixed versions (Core.lua's name rule).
 assert(loadfile(ROOT .. "tests/federation-names.lua"))(ns, test, eq, { RelayWorld = RelayWorld, addon = ADDON_DIR,

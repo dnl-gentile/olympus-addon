@@ -1356,6 +1356,7 @@ end
 
 function King.HandleCommand(dist, sender, text)
 	if dist ~= "CHANNEL" and dist ~= "GUILD" then return end
+	if ns.Relay and ns.Relay.OriginVouched and not ns.Relay.OriginVouched(sender) then return end
 	local kind, id, guild, rest = text:match("^T1~(%a)~(%d+)~([^~]*)~?(.*)$")
 	if not kind then return end
 	if kind == "P" and not ns.SharedPeerAllowed(sender, guild) then return end

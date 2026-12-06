@@ -7,6 +7,14 @@ local L = ns.L
 local Data = {}
 ns.Data = Data
 
+-- A legacy guild forward may name its source for display, but only its native
+-- witness counts toward independent corroboration when that origin is not vouched.
+local function WitnessSender(sender)
+	local R = ns.Relay
+	if type(R) == "table" and type(R.WitnessOrigin) == "function" then return R.WitnessOrigin(sender) end
+	return sender
+end
+
 Data.FRESH = 15 * 60           -- older: shown grey, its online players and zones leave the totals
 Data.KEEP = 7 * 24 * 60 * 60   -- older than this is forgotten (the guild still listed, grey, until then)
 Data.TOTAL_KEEP = 24 * 60 * 60 -- a guild's size counts in the army's total this long after its last report
@@ -639,7 +647,8 @@ local function Take(r, sender, h)
 		vote = { t = now, sig = Signature(r, ranks), ranks = ranks, n = tonumber(r.total) }
 		r.vouch = votes
 	end
-	votes[who] = vote
+	local witness = WitnessSender(sender)
+	if witness then votes[ns.FullName(witness)] = vote end
 	local top, _, tops = Majority(votes, now)
 	-- Against the picture most senders give while that picture is fresh: the vote counts, the
 	-- row everyone sees (and the King's guild's leader with it) stays the majority's.
@@ -1145,6 +1154,7 @@ end
 local function TrustedCensusOrigin(name) return LedgerRelay(name) or AuthorIdentity(name) end
 local function GlobalTrusted(name)
 	if not TrustedCensusOrigin(name) then return false end
+	if RelayAsk("OriginVouched", name) == false then return false end
 	if name == ns.me then return true end
 	if Hop() == "O" then return false end
 	return OwnWord(name) or RelayAsk("HopTrusted") ~= false
@@ -1265,6 +1275,7 @@ end
 -- A member's row heard: kept as his witness; when two people's rows of the guild agree, the newer of
 -- the agreeing pair is taken (true when the shown row changed). Older witnesses and the excess go.
 local function TakeWitness(row, sender, now)
+	sender = WitnessSender(sender)
 	local who = PersonKey(sender)
 	if not who then return false end
 	local all, key = Witnesses(), row.name:lower()
@@ -2160,7 +2171,7 @@ local function TakeGroup(row, sender, trusted, now, src)
 		if counted and heldGuilds * 2 < row.guilds and now - row.observed <= Data.GROUP_COUNT then held = nil end -- (Keep's age check)
 		return Keep(row, src, 1), how
 	end
-	local who = PersonKey(sender)
+	local who = PersonKey(WitnessSender(sender))
 	if not who then return false end
 	local list = groupWitness[key] or {}
 	groupWitness[key] = list
@@ -2531,7 +2542,7 @@ function Data.ReceiveGroupDetails(sender, text)
 	local trusted = GlobalTrusted(sender)
 	local label = trusted and AuthorIdentity(sender) and "author" or "relay"
 	if ScopedGroup(group) and label ~= "author" then return true end
-	local who = PersonKey(sender)
+	local who = PersonKey(WitnessSender(sender))
 	if not who or who == PersonKey(ns.me) then return true end
 	local key, store = GroupKey(faction, group), DetailStore()
 	local old = store[key]
@@ -2979,6 +2990,7 @@ function Data.ReceivePortable(sender, text)
 	local look = ParseLook(text)
 	if not look then return Refused("cx", "look", sender) end
 	local direct = ns.FullName(sender):lower() == ns.FullName(look.observer):lower() and ObserverOfFamily(look)
+		and RelayAsk("OriginVouched", sender) ~= false
 	local trusted, how = direct and GlobalTrusted(sender), direct and "direct" or "unproven"
 	if not direct and AuthorLook(sender, look) then direct, trusted, how = true, true, "author" end
 	-- (1.5.9) Past GROUP_KEEP only a trusted look of a Forever family is taken (it lasts), and never in a

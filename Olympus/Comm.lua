@@ -2754,7 +2754,16 @@ local function OnAddonMessage(fromWire, prefix, text, dist, sender, target, zone
 		return
 	end
 	if dist == "CHANNEL" then
-		local full = Codec.Feed(asm, sender, text, now)
+		-- Bind legacy inner chunks to their native witness when the envelope does
+		-- not vouch for its claimed origin. An authenticated final piece cannot
+		-- finish a privileged word begun by an unsigned guildmate (or vice versa).
+		local assemblySender = sender
+		local relay = ns.Relay
+		if relay and relay.OriginVouched and not relay.OriginVouched(sender) then
+			local witness = relay.WitnessOrigin and relay.WitnessOrigin(sender)
+			assemblySender = sender .. "\031" .. (witness or "?")
+		end
+		local full = Codec.Feed(asm, assemblySender, text, now)
 		if not full then return end
 		local fullHandler = handlers[full:sub(1, 2)]
 		if fullHandler and full:sub(3, 3) == "~" then

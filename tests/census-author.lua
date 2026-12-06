@@ -272,9 +272,9 @@ test("census author (1.5.5): the author's client says every family row it counts
 		eq(assert(PvP(H.Data.Groups())).src, "author")
 		local resaid = assert(H.Data.GroupCensusPayload(), "the councillor re-says the author's row")
 		assert(resaid:find("ForeverPvP,Alliance,13614,12900,30," .. (H.clock - 600), 1, true), resaid)
-		-- A row of the author's it took over RG (a guildmate's hand-over: Relay.HandleGuild) counts on its
-		-- page, never in its word.
-		hdeliver("GUILD", "Guild Mate-" .. PVE, "RG~P~" .. AUTHOR .. "~" .. ("CX~1~S~%d~ForeverRP,Alliance,2000,1900,8,%d"):format(H.clock, H.clock - 650))
+		-- An RG hand-over vouched by its native signed relay counts on its page,
+		-- never in its word. An ordinary guildmate cannot lend the author's identity.
+		hdeliver("GUILD", "Sage Ledger-" .. PVE, "RG~P~" .. AUTHOR .. "~" .. ("CX~1~S~%d~ForeverRP,Alliance,2000,1900,8,%d"):format(H.clock, H.clock - 650))
 		local rp = assert(Row(H.Data.Groups(), "ForeverRP"))
 		eq(rp.counted, true, "shown and counted here"); eq(rp.src, "author")
 		resaid = assert(H.Data.GroupCensusPayload())
@@ -355,10 +355,10 @@ test("census author (1.5.5): the author's CG 2 rows on a signed relay's hop stan
 		PinUntrusted(U)
 		U.Relay.TakeVia("M", PIN, AUTHOR, Snapshot(U, { { "Olympus Dawn", 640, 40, 300, U.clock - 60 } }))
 		eq(U.Data.Summary().characters, 0, "an unsigned pin's copy is one witness")
-		-- A councillor takes the author's row over RG (a guildmate's hand-over, Relay.HandleGuild): counted,
-		-- never in its own snapshot.
+		-- A councillor takes the author's row over RG from a native signed relay:
+		-- counted, never in its own snapshot (ordinary guildmates are witness-only).
 		local H, hdeliver = Node("Sage Warden-" .. PVE)
-		hdeliver("GUILD", "Guild Mate-" .. PVE, "RG~P~" .. AUTHOR .. "~" .. Snapshot(H, { { "Olympus Dusk", 510, 30, 280, H.clock - 120 } }))
+		hdeliver("GUILD", "Sage Ledger-" .. PVE, "RG~P~" .. AUTHOR .. "~" .. Snapshot(H, { { "Olympus Dusk", 510, 30, 280, H.clock - 120 } }))
 		eq(H.Data.Summary().characters, 510, "shown and counted")
 		local own = assert(H.Data.GlobalCensusPayload())
 		assert(not own:find("Olympus Dusk", 1, true), "a hand-over row is not in a trusted holder's snapshot: " .. own)
@@ -1012,17 +1012,18 @@ test("census author (1.5.9): a hand-over or a witnessed row never wipes a lastin
 		-- A three-day-old one in a hand-over would not count: it goes over nothing.
 		L.Relay.TakeVia("G", "Guild Mate-" .. PVE, AUTHOR, Look(T - 3 * DAY, 6100))
 		Lasted(L, "a hand-over that would not count")
-		-- A fresh one counts while it can (GROUP_COUNT), then the lasting row is back as it was observed.
-		L.Relay.TakeVia("G", "Guild Mate-" .. PVE, AUTHOR, Look(T - 60, 6200))
+		-- A fresh one from a native signed reporter counts while it can (GROUP_COUNT),
+		-- then the lasting row is back as it was observed.
+		L.Relay.TakeVia("G", "Sage Ledger-" .. PVE, AUTHOR, Look(T - 60, 6200))
 		local row = assert(PvP(L.Data.Groups()))
 		eq(row.characters, 6200); eq(row.counted, true)
 		L.clock = T + 3 * DAY
 		Lasted(L, "back once the hand-over counts no more")
 		L.clock = T + 10 * DAY
 		Lasted(L, "and kept")
-		-- A councillor's row (CX 1) in a hand-over likewise.
+		-- A councillor's row (CX 1) in a signed reporter's hand-over likewise.
 		local C = Holding(Node(LISTENER))
-		C.Relay.TakeVia("G", "Guild Mate-" .. PVE, "Sage Warden-" .. PVE, ("CX~1~S~%d~ForeverPvP,Alliance,5551,5400,29,%d"):format(T, T - 600))
+		C.Relay.TakeVia("G", "Sage Ledger-" .. PVE, "Sage Warden-" .. PVE, ("CX~1~S~%d~ForeverPvP,Alliance,5551,5400,29,%d"):format(T, T - 600))
 		row = assert(PvP(C.Data.Groups()))
 		eq(row.characters, 5551); eq(row.counted, true); eq(row.src, "relay")
 		C.clock = T + 3 * DAY
@@ -1132,12 +1133,13 @@ test("census author (1.5.9): the author's key signs the trusted rows his client 
 		eq(said[1] == qa or said[2] == qa, true, "said")
 		eq(A.Data.CensusStats().qa.signed, 1, "one signature")
 		for key in pairs(A.db.groupAttest) do assert(key == "Alliance|ForeverPvP" or key == "Alliance|ForeverHardcore", key) end
-		-- A member hears the councillor's own row in a hand-over first (counted two days alone), then the
-		-- signed copy, which takes its place and lasts.
+		-- An ordinary guildmate's claimed councillor row stays reported. The independent
+		-- signed copy then supplies its authority and lasts, regardless of who forwards it.
 		local M = Node(LISTENER, { pk = PK })
 		M.clock = T + 300
 		M.Relay.TakeVia("G", "Guild Mate-" .. PVE, "Sage Warden-" .. PVE, pvp)
-		eq(assert(PvP(M.Data.Groups())).src, "relay")
+		eq(assert(PvP(M.Data.Groups())).src, "heard")
+		eq(assert(PvP(M.Data.Groups())).counted, false)
 		Carry(M, "G", "Guild Mate-" .. PVE, "Plain Member-" .. PVE, qa, "53")
 		Frames()
 		eq(M.Data.CensusStats().qa.verified, 1)
