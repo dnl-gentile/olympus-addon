@@ -1247,9 +1247,17 @@ end
 -- global census snapshot, each held by his quiet presence: Comm.QUIET_WORDS) heard within
 -- KING_HEARD_FRESH says he is online (Hop.SignedKingPresence). Two of his presence periods and a minute.
 Hop.KING_HEARD_FRESH = 11 * 60
-local kingFrom, kingHeardAt
+local kingFrom, kingHeardAt, kingReportedAt, kingReportedFrom
 function Hop.HeardKing(sender)
-	if type(sender) == "string" and ns.IsKingCharacter(sender) then kingFrom, kingHeardAt = ns.FullName(sender), ns.Now() end
+	if type(sender) ~= "string" or not ns.IsKingCharacter(sender) then return end
+	local R = ns.Relay
+	local hop = type(R) == "table" and type(R.Hop) == "function" and R.Hop()
+	if hop == "O" then return end -- provisional census transport supplies no King presence proof
+	if type(R) == "table" and type(R.OriginVouched) == "function" and not R.OriginVouched(sender) then
+		if hop == "G" then kingReportedAt, kingReportedFrom = ns.Now(), ns.FullName(sender) end
+		return
+	end
+	kingFrom, kingHeardAt = ns.FullName(sender), ns.Now()
 end
 
 -- (1.5.4, the dev's report of 2026-11-08: "não tá mostrando quando ele tá online") The presence of the
@@ -1266,6 +1274,7 @@ function Hop.SignedKingPresence(strict)
 	if not pin then return nil end
 	if ns.IsOwnKingCharacter() then return true, 0, false end
 	local now = ns.Now()
+	local reportedAt = kingReportedFrom and ns.IsKingCharacter(kingReportedFrom) and kingReportedAt
 	if kingHeardAt and now - kingHeardAt <= Hop.KING_HEARD_FRESH then return true, 0, false end
 	if not strict then
 		-- (His name's first letters first: the census holds hundreds of names, the realm check is dearer.)
@@ -1290,8 +1299,11 @@ function Hop.SignedKingPresence(strict)
 			end
 		end
 		if best and best.online then return true, 0, false end
+		if reportedAt and now - reportedAt <= Hop.KING_HEARD_FRESH
+			and (not best or reportedAt >= best.t) then return true, 0, true, nil, true end
 		if best and (not kingHeardAt or best.t >= kingHeardAt) then return false, best.days, false end
 	end
+	if not strict and reportedAt and (not kingHeardAt or reportedAt > kingHeardAt) then return nil, nil, true, reportedAt end
 	if kingHeardAt then return nil, nil, false, kingHeardAt end
 	return nil
 end
@@ -1315,16 +1327,20 @@ function Hop.King(strict)
 	-- his character, whatever his rank or guild), his own presence says he is online; his realm and
 	-- his layer from his own messages alone, as below. The loop after it looks for a guild named
 	-- exactly Olympus, which Forever's census does not have.
-	if pin ~= nil and ns.splitNames == true and ns.LaunchListHeld and ns.LaunchListHeld() and Hop.SignedKingPresence(strict) == true then
-		local at = kingFrom or (ns.IsOwnKingCharacter() and ns.me or nil)
-		-- (The review of the 1.5.4 candidate.) His words reach us stamped with the sub-realm of whichever
-		-- relay's client handed them on (a whisper arrives with the bare name, Relay.HandleIn stamps its
-		-- own), his layer word maybe under another (his guild's copy over GUILD, under the reader's): a
-		-- name is one across a Forever family, so his layer is his under any stamp of it. The exact
-		-- look-up alone said "layer not known" with his layer known.
-		local where = at and (ns.Layers.Of(at, true) or ns.Layers.Of(at, false))
-		return { name = ns.KingName(pin), mapID = where and where.mapID, zoneUID = where and where.zoneUID,
-			t = where and where.t, realm = at and ns.RealmOf(at) }
+	if pin ~= nil and ns.splitNames == true and ns.LaunchListHeld and ns.LaunchListHeld() then
+		local online, _, _, _, reported = Hop.SignedKingPresence(strict)
+		if online == true then
+			if reported then return { name = ns.KingName(pin), reported = true } end
+			local at = kingFrom or (ns.IsOwnKingCharacter() and ns.me or nil)
+			-- (The review of the 1.5.4 candidate.) His words reach us stamped with the sub-realm of whichever
+			-- relay's client handed them on (a whisper arrives with the bare name, Relay.HandleIn stamps its
+			-- own), his layer word maybe under another (his guild's copy over GUILD, under the reader's): a
+			-- name is one across a Forever family, so his layer is his under any stamp of it. The exact
+			-- look-up alone said "layer not known" with his layer known.
+			local where = at and (ns.Layers.Of(at, true) or ns.Layers.Of(at, false))
+			return { name = ns.KingName(pin), mapID = where and where.mapID, zoneUID = where and where.zoneUID,
+				t = where and where.t, realm = at and ns.RealmOf(at) }
+		end
 	end
 	-- (1.5.5) The King's guild's master is never the King on Forever's live realms (ns.KingIsMaster).
 	for name, g in pairs(ns.KingIsMaster() and ns.rdb.guilds or {}) do
@@ -1376,6 +1392,7 @@ end
 -- map (off, or he is in a dungeon: his layer is only announced while it shows, Layers.Sharing),
 -- or it is visible and an explicit click can start private, two-observer discovery.
 function Hop.KingUnknownText(k)
+	if k.reported then return L.HOP_KING_CHECKING:format(k.name) end
 	if Hop.KingOtherRealm(k) then return L.HOP_KING_OTHER_REALM:format(k.name, k.realm) end
 	if not (ns.King and ns.King.Location and ns.King.Location()) then return L.HOP_KING_HIDDEN:format(k.name) end
 	return L.HOP_KING_UNKNOWN:format(k.name)
@@ -1387,6 +1404,7 @@ function Hop.AskKing()
 	if barred then return WC.TellBarred(barred) end -- (1.1.6: a sanctioned player asks for no King's layer)
 	local k = Hop.King()
 	if not k then return ns.Print(KingUnconfirmed() and L.HOP_KING_CHECKING:format(ns.KingName()) or L.HOP_KING_OFFLINE) end
+	if k.reported then return ns.Print(L.HOP_KING_CHECKING:format(k.name)) end
 	if Hop.KingOtherRealm(k) then return ns.Print(Hop.KingUnknownText(k)) end
 	-- An exact local nameplate observation can prove only that *this client* is already there.
 	-- Use it to avoid broadcasting a needless discovery Q, without installing it in Hop.King.
@@ -1734,7 +1752,7 @@ function Hop.Reset()
 	lastOffer, declines, pausedUntil = -math.huge, 0, -math.huge
 	wipe(offered); wipe(answeredAt); wipe(recent); wipe(guests)
 	for k in pairs(stats) do stats[k] = 0 end
-	kingFrom, kingHeardAt = nil, nil
+	kingFrom, kingHeardAt, kingReportedAt, kingReportedFrom = nil, nil, nil, nil
 end
 
 ns.Comm.Handle("LQ", function(...) Hop.HandleAsk(...) end)

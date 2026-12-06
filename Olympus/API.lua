@@ -519,6 +519,9 @@ function API.LeaderPresence()
 	if not Has("Hop", "King") then return nil end
 	local k = Call("Hop", "King")
 	if type(k) ~= "table" then return { online = false } end
+	-- A guild reporter's display-only presence is not machine-actionable leader
+	-- availability. Keep it out of this API rather than exporting it as proof.
+	if k.reported then return { online = false } end
 	local out = { name = Plain(k.name, 72), online = true }
 	if Call("King", "IsKing") == true then out.isYou = true return out end
 	if Call("WatchChat", "Barred", "locations") then return out end

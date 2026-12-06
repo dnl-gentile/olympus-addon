@@ -2124,6 +2124,31 @@ end
 
 assert(loadfile(ROOT .. "tests/prat-chat-marks.lua"))(test, eq, Session, GP)
 
+test("passive King relay: reported map rendering keeps the gamepad gate and confirmed-only action state across input switches", function()
+	GP.Covers("minimap"); GP.Covers("worldmap-icons")
+	for _, initial in ipairs({ true, false }) do
+		local C, ns = Session(initial, { surname = "Example" })
+		local king = "Map Monarch-Realm"
+		ns.KingCharacter = function() return "Map Monarch" end
+		ns.IsKingCharacter = function(name) return ns.FullName(name) == king end
+		ns.IsOwnKingCharacter = function() return false end
+		ns.LaunchListHeld = function() return true end
+		ns.SharedToolsHere, ns.SharedPeerAllowed = function() return true end, function() return true end
+		C.Fire("CHAT_MSG_ADDON", ns.PREFIX, "RG~P~" .. king .. "~T1~P~33~OLYMPUS PRIME~1453~420~510", "GUILD", "Guild Reporter-Realm")
+		local at = assert(ns.King.PresentationLocation and ns.King.PresentationLocation(), "reported map point received")
+		eq(at.reported, true); eq(ns.King.Location(), nil); eq(ns.PartyGuard.KingOnline(), false)
+		local api = ns.API.LeaderPresence()
+		eq(api.online, false); eq(api.name, nil); eq(api.otherRealm, nil); eq(api.mapID, nil); eq(api.position, nil)
+		for _, mode in ipairs({ not initial, initial }) do
+			C.Switch(mode); C.Advance(0.1)
+			ns.King.RefreshCrown()
+			eq(ns.King.PresentationLocation(), at); eq(ns.King.Location(), nil)
+			eq(ns.Hop.SignedKingPresence(true), nil)
+		end
+		NoErrors(C, "reported map crown and input switches")
+	end
+end)
+
 test("council bulletin: census cards, narrow layout, event planning and both input transitions", function()
 	local C, ns = Session(true)
 	GP.Covers("council-bulletin")
