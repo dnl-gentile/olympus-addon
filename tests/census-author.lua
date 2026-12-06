@@ -1159,3 +1159,68 @@ test("census author (1.5.9): the author's key signs the trusted rows his client 
 		eq(row.src, "author"); eq(row.counted, true); eq(row.characters, 5551); eq(row.observed, T - 600)
 	end)
 end)
+
+test("census missing origin: retained placeholder stays historical while four distinct families count once", function()
+	World(function(Node)
+		local A = Node(LISTENER)
+		local now = A.clock
+		local missing = { group = "?", faction = "Alliance", src = "witnessed", w = 2,
+			characters = 46847, people = 46847, guilds = 77, observed = now - 30, by = AUTHOR }
+		A.db.groupCensus = { ["Alliance|?"] = missing }
+		for group, count in pairs({ ForeverPvP = 313, ForeverRP = 35, ForeverRPPvP = 127 }) do
+			A.db.groupCensus["Alliance|" .. group] = { group = group, faction = "Alliance", src = "own",
+				characters = count, people = count, guilds = 1, observed = now }
+		end
+		local live = { characters = 59737, total = 59737, guilds = {} }
+		local totals = A.Data.Groups(live)
+		eq(totals.characters, 60212); eq(totals.people, 60212)
+		eq(totals.kinds["?"], nil)
+		local history = assert(Row(totals, "?"))
+		eq(history.counted, false); eq(history.validation, "origin-unknown")
+		eq(history.characters, 46847); eq(history.ours, false)
+		eq(A.db.groupCensus["Alliance|?"], missing)
+		assert(not tostring(A.Data.GroupCensusPayload()):find("?,Alliance", 1, true))
+		-- A real named realm can lack a known ruleset; its independent population remains eligible.
+		A.db.groupCensus["Alliance|ExampleRealm"] = { group = "ExampleRealm", faction = "Alliance", src = "witnessed",
+			characters = 51, people = 50, guilds = 1, observed = now }
+		totals = A.Data.Groups(live)
+		eq(totals.characters, 60263); eq(totals.kinds["?"].characters, 51)
+		local incomplete = PVE .. "+?"
+		A.db.groupCensus["Alliance|" .. incomplete] = { group = incomplete, faction = "Alliance", src = "relay",
+			characters = 60, people = 55, guilds = 1, observed = now }
+		totals = A.Data.Groups(live)
+		eq(totals.characters, 60263)
+		local mixed = assert(Row(totals, incomplete))
+		eq(mixed.kind, nil); eq(mixed.region, nil); eq(mixed.counted, false)
+		A.group = "?"
+		local partial = { characters = 1, total = 1, guilds = {} }
+		A.Comm.loginAt = now
+		A.Data.ApplyGroupSnapshot(partial, now)
+		eq(partial.snapshot, nil); eq(partial.characters, 1)
+		eq(A.Data.RecordGroupCensus(partial, now), false)
+		eq(A.db.groupCensus["Alliance|?"], missing)
+	end)
+end)
+
+test("census missing origin: two travellers and a trusted carrier cannot publish a placeholder count or capsule", function()
+	World(function(Node)
+		local A = Node(LISTENER)
+		local D, now = A.Data, A.clock
+		local word = ("CX~1~S~%d~?,Alliance,46847,46847,77,%d"):format(now, now)
+		local capsule = ("CX~2~S~%d~?~Alliance~Olympus II,75,4,150,%d"):format(now, now)
+		for _, who in ipairs({ "First Traveller-" .. PVE, "Other Traveller-" .. PVP, AUTHOR }) do
+			D.ReceiveGroupCensus("CHANNEL", who, word)
+			D.ReceiveGroupDetails(who, capsule)
+		end
+		eq((A.db.groupCensus or {})["Alliance|?"], nil)
+		eq((A.db.groupHeard or {})["Alliance|?"], nil)
+		eq((A.db.groupDetails or {})["Alliance|?"], nil)
+		local detail = { group = "?", faction = "Alliance", source = "witnessed", observed = now, rows = {
+			["olympus ii"] = { name = "Olympus II", total = 75, online = 4, avg10 = 150, observed = now } } }
+		A.db.groupDetails = { ["Alliance|?"] = detail }
+		eq(D.SayGroupDetails(), false)
+		eq(A.db.groupDetails["Alliance|?"], detail, "historical capsule survives normal pruning")
+		local history = assert(D.GroupGuilds("?", "Alliance")[1])
+		eq(history.characters, 75); eq(history.counted, false)
+	end)
+end)

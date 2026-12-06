@@ -1328,3 +1328,29 @@ test("census page: how the census works in Portuguese: the same seven topics, ev
 	eq(Bare(rows[1].text), "Como o censo funciona"); eq(rows[1].header, true)
 	for _, line in ipairs(rows) do assert(#Bare(line.text) <= w.CS.WRAP, "a row that fits: " .. Bare(line.text)) end
 end)
+
+test("census missing origin: historical server and guild tooltips explain the missing evidence", function()
+	local w = World()
+	w.ns.Data.Groups = function() return { characters = 0, people = 0, kinds = {}, regions = {}, factions = {},
+		rows = { { group = "?", faction = "Alliance", characters = 46847, people = 46847, guilds = 77,
+			observed = T0, src = "witnessed", unscoped = true, counted = false } } } end
+	w.ns.Data.GroupGuilds = function() return { { name = "Olympus Dawn", characters = 75, observed = T0,
+		source = "witnessed", counted = false } } end
+	local lines = {}
+	w.CS.ServerLines(lines, w.census, T0)
+	for _, line in ipairs(lines) do if line.onClick then line.onClick() end end
+	lines = {}
+	w.CS.ServerLines(lines, w.census, T0)
+	local tips = 0
+	for _, line in ipairs(lines) do
+		if line.onClick or Bare(line.text) == "Olympus Dawn" then
+			local text = {}
+			line.tooltip({ AddLine = function(_, s) text[#text + 1] = s end, AddDoubleLine = function() end })
+			local tip = table.concat(text, " ")
+			assert(not tip:find(L.CENSUS_STATS_SRC_WITNESSED, 1, true))
+			assert(tip:find(L.CENSUS_STATS_NOT_COUNTED, 1, true))
+			tips = tips + 1
+		end
+	end
+	eq(tips, 2)
+end)
