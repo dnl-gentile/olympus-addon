@@ -752,3 +752,67 @@ test("quiet presence automatic announcements: the real relay envelopes of a grou
 		eq(Count("RG~L~", "GUILD"), guild)
 	end)
 end)
+
+test("quiet presence automatic announcements: our relay's queued reporter copies honor privacy, another origin still passes", function()
+	WithAnnouncementQueue(function(c, timers, Flush, Count)
+		assert(loadfile(ROOT .. "Olympus/Relay.lua"))("Olympus", c)
+		local R = c.Relay
+		c.OnForever = function() return true end
+		R.On, R.IsOwnRelay = function() return true end, function() return true end
+		R.Pick = function() return c.ShortName(c.me), true end
+		assert(R.HandleIn("WHISPER", "Reporter-Realm", "RL~P~RR~Olympus Review"))
+		assert(R.HandleIn("WHISPER", c.me, "RL~P~RR~" .. GetGuildInfo("player")))
+		local links = {}
+		c.db.alts = { at = c.clock, links = links }
+		local function Link(names)
+			for _, name in ipairs(names) do links[name:lower()] = { name = name, main = c.me, at = c.clock } end
+			c.db.alts.at = c.db.alts.at + 1
+			timers["alt claim"]()
+		end
+		Link({ "Myalt-Realm" })
+		assert(c.Comm.QueueSize() > 0)
+		Quiet(true)
+		R.HandleIn("WHISPER", "Peer-Realm", "RL~P~AL~123~M~Olympus Peer~Peeral")
+		Flush()
+		eq(Count("RM~P~Linked-Realm~AL~"), 0, "private local origin")
+		eq(Count("RG~P~Linked-Realm~AL~"), 0, "private local origin to our guild")
+		eq(Count("RM~P~Peer-Realm~AL~", "WHISPER"), 1, "the peer still reaches another guild")
+
+		-- Long claims are split by the relay envelope. Both fragments carry its
+		-- originating guard. Show that the same real account claim does go while visible.
+		Quiet(false)
+		wipe(links)
+		local names = {}
+		for i = 1, 8 do names[i] = "Longname " .. string.rep(string.char(96 + i), 18) .. "-Realm" end
+		Link(names)
+		Quiet(true)
+		Flush()
+		eq(Count("CR", "WHISPER"), 0, "no fragment sent while private")
+		Quiet(false)
+		Link(names)
+		Flush()
+		assert(Count("CR", "WHISPER") >= 2, "the complete visible claim used multiple envelopes")
+
+		R.IsOwnSignedRelay = function() return true end
+		R.IsSignedRelay = function(name) return c.ShortName(name) == "Ferry" end
+		R.Names = function() return { "Ferry" } end
+		assert(R.HandleMesh("WHISPER", "Ferry-Realm", "RJ~1~1~0"))
+		local G, B = c.Groups, c.Board
+		G.GroupMembers = function() return { { name = "Friend-Realm", class = "MA" } } end
+		B.random = function(a) return a or 0 end
+		assert(G.Post("D", "DM", nil, "113", "my note"))
+		Flush()
+		local listing, members = "RM~L~Linked-Realm~GL~", "RM~P~Linked-Realm~GM~"
+		eq(Count(listing), 1); eq(Count(members), 1)
+		eq(Count("RX~L~Linked-Realm~GL~"), 1, "visible logged listing crossed to the mesh")
+		local guild = Count("RG~L~", "GUILD")
+		c.clock = c.clock + G.Mine().every * 60 + 1
+		timers.groups()
+		Quiet(true)
+		Flush()
+		eq(Count(listing), 1, "timed logged renewal was held")
+		eq(Count("RX~L~Linked-Realm~GL~"), 1, "timed mesh copy was held")
+		eq(Count(members), 1, "timed composition was held")
+		eq(Count("RG~L~", "GUILD"), guild, "no new guild copy")
+	end)
+end)

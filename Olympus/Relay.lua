@@ -899,7 +899,13 @@ local function SendTo(relay, parts, logged, done, key, urgent, options)
 			return true -- handled refusal; never fall back to an unguarded channel send
 		end
 		stats.out = stats.out + 1
-		for _, p in ipairs(parts) do Relay.HandleIn("WHISPER", ns.me, "RL~" .. flag .. "~" .. p) end
+		for _, p in ipairs(parts) do
+			-- These self-originated announcements may become private after local hand-off.
+			-- Keep their producer guard through the queued reporter/guild/mesh copies.
+			local word = p:sub(1, 2)
+			local guard = (word == "AL" or word == "GL" or word == "GM" or word == "GX") and options and options.guard
+			Relay.HandleIn("WHISPER", ns.me, "RL~" .. flag .. "~" .. p, guard)
+		end
 		if done then ns.SafeCall("relay done", done, true) end
 		return true
 	end
@@ -1156,7 +1162,14 @@ function Relay.GuildWordAllowed(guild, word)
 	return not Relay.FEDERATION_WORDS[word:sub(1, 2)] or ns.SharedGuildAllowed(guild)
 end
 
-ToGuild = function(flag, origin, text, census, sendGuard)
+-- The original producer and the forwarding lane each retain their own permissions.
+function Relay.ForwardOptions(options, originGuard)
+	if not originGuard then return options end
+	if not options then return { guard = originGuard } end
+	return { guard = function() return originGuard() == true and options.guard() == true end }
+end
+
+ToGuild = function(flag, origin, text, census, sendGuard, originGuard)
 	if not IsInGuild() then return false end
 	local options
 	if sendGuard or Relay.FEDERATION_WORDS[text:sub(1, 2)] then
@@ -1165,9 +1178,10 @@ ToGuild = function(flag, origin, text, census, sendGuard)
 			return (not sendGuard or sendGuard() == true) and (not ns.SharedToolsActive()
 				or (guild == GetGuildInfo("player") and Relay.GuildWordAllowed(guild, text) and ns.SharedToolsHere()))
 		end
-		if not Guard() then return false end
 		options = { guard = Guard }
 	end
+	options = Relay.ForwardOptions(options, originGuard)
+	if options and not options.guard() then return false end
 	local pieces = Envelope("RG", "RG~" .. flag .. "~" .. origin .. "~" .. text)
 	if census == true then return GuildLane(pieces) end
 	local urgent = flag == "L" or Relay.ApprovalResendGuild(text) ~= nil
@@ -2249,6 +2263,7 @@ local function ChatSend(e)
 			local reporter = reporters[e.guild]
 			return reporter ~= nil and reporter.name == e.name and Relay.GuildWordAllowed(reporter.guild, e.body)
 		end } or nil
+		options = Relay.ForwardOptions(options, e.originGuard)
 		if #e.pieces == 1 then ns.Comm.Whisper(e.name, e.pieces[1], nil, true, false, done, options)
 		else ns.Comm.SendBatch("WHISPER", e.pieces, nil, e.name, true, done, options) end
 	end)
@@ -2309,7 +2324,7 @@ local function FeedChatNow(now)
 				stats.chatSkipped = (stats.chatSkipped or 0) + 1
 			elseif to == ns.me then
 				-- (Our own client is its guild's reporter now: handed to the guild here, as ToReporters does.)
-				ToGuild("L", e.wire, e.body)
+				ToGuild("L", e.wire, e.body, nil, nil, e.originGuard)
 			else
 				b.tokens = b.tokens - #e.pieces
 				e.name = to
@@ -2333,7 +2348,7 @@ end
 -- line as ToReporters has it), or, `across` (the relay's key), to that other relay. (1.6.0) Past
 -- CHAT_LANE_MAX waiting, the oldest of the lines the channel carried goes first, then of the others, a
 -- sanction's last. `ahead` (1.6.0): a sanction's whisper (FirstSanction), ahead of every chat line.
-local function ChatTo(name, pieces, body, wire, guild, across, ahead)
+local function ChatTo(name, pieces, body, wire, guild, across, ahead, originGuard)
 	while ChatWaiting() >= Relay.CHAT_LANE_MAX do
 		local q = CARRIED
 		for _, o in ipairs(LET_GO) do
@@ -2344,7 +2359,7 @@ local function ChatTo(name, pieces, body, wire, guild, across, ahead)
 	end
 	local line = Lower(ns.ShortName(wire or "")) .. "|" .. tostring(body)
 	local q = ahead and (across and FIRST_ACROSS or FIRST) or (across and ACROSS or ONLY)
-	Push(q, { name = name, pieces = pieces, body = body, wire = wire, guild = guild, across = across, t = Now(), line = line })
+	Push(q, { name = name, pieces = pieces, body = body, wire = wire, guild = guild, across = across, t = Now(), line = line, originGuard = originGuard })
 	FeedChat()
 end
 function Relay.ChatWaiting() return ChatWaiting() end -- (/oly status, tests)
@@ -2573,7 +2588,7 @@ local function GuildCensus(transfer, now)
 end
 
 -- ahead (1.6.0): a sanction that goes first in the chat lane (FirstSanction).
-local function ToReporters(flag, origin, body, sender, ahead)
+local function ToReporters(flag, origin, body, sender, ahead, originGuard)
 	local now = Now()
 	if Crown(origin, body) then
 		local n = 0
@@ -2662,7 +2677,7 @@ local function ToReporters(flag, origin, body, sender, ahead)
 		elseif scoped and g ~= scoped and not (fxKind == "G" and Presenting(g, now)) then
 			stats.scoped = (stats.scoped or 0) + 1 -- (another guild's presentation: heard here alone)
 		elseif r.name == ns.me then
-			if Deliver(origin, body, flag == "L") then ToGuild(flag, wire, body, GuildCensus(transfer, now)) end
+			if Deliver(origin, body, flag == "L") then ToGuild(flag, wire, body, GuildCensus(transfer, now), nil, originGuard) end
 		elseif set == false then
 			-- (Some pieces of the set are still on their way: the whole set goes once they are here.)
 		elseif set and listTo and not listTo[g] then
@@ -2734,6 +2749,7 @@ local function ToReporters(flag, origin, body, sender, ahead)
 				local options = Relay.FEDERATION_WORDS[body:sub(1, 2)] and { guard = function()
 					return not ns.SharedToolsActive() or (reporters[g] == r and Relay.GuildWordAllowed(r.guild, body))
 				end } or nil
+				options = Relay.ForwardOptions(options, originGuard)
 				if #pieces == 1 then ns.Comm.Whisper(r.name, pieces[1], key, urgent, false, nil, options)
 				else ns.Comm.SendBatch("WHISPER", pieces, key, r.name, urgent, nil, options) end
 			else
@@ -2750,7 +2766,7 @@ local function ToReporters(flag, origin, body, sender, ahead)
 		local start = math.floor(chatTurn * k * 0.6180339887) % k
 		for i = 0, k - 1 do
 			local c = chatTo[(start + i) % k + 1]
-			ChatTo(c.name, pieces, body, wire, c.guild, nil, ahead)
+			ChatTo(c.name, pieces, body, wire, c.guild, nil, ahead, originGuard)
 		end
 	end
 	local n = 0
@@ -2870,7 +2886,7 @@ end
 -- (1.4.6) The same word to the other relays (RX), each to hand to its own reporters. (1.5.5)
 -- Only mesh peers hear this relay's own census snapshots (CG, CX and GV "S" words), lists (LS)
 -- and chat lines. The guilds' individual reports stay on their relay and are reflected in CG.
-local function Across(flag, origin, body, set, ahead)
+local function Across(flag, origin, body, set, ahead, originGuard)
 	if set == false then return end -- the whole transfer follows its last piece
 	local mine, from = Lower(ns.ShortName(ns.me or "")), Lower(ns.ShortName(origin))
 	local kind, signedLook -- (a chat line is unkeyed, as ever; signedLook: the author's signed look, QA)
@@ -2916,7 +2932,7 @@ local function Across(flag, origin, body, set, ahead)
 				pieces = pieces or Envelope("RX", "RX~" .. flag .. "~" .. origin .. "~" .. body)
 				stats.across = (stats.across or 0) + 1
 				if flag == "L" then
-					ChatTo(name, pieces, body, origin, nil, key, ahead)
+					ChatTo(name, pieces, body, origin, nil, key, ahead, originGuard)
 				else
 					Quiet(name)
 					local qkey = "across " .. name .. " " .. from .. " " .. kind
@@ -3004,7 +3020,7 @@ local hop, hopSender, WithHop
 
 -- Hop 1 heard (we are a relay): a ping is answered, a registration kept, anything else forwarded
 -- to every guild's reporter (ours included: delivered here and handed to our guild).
-function Relay.HandleIn(dist, sender, text)
+function Relay.HandleIn(dist, sender, text, originGuard)
 	if dist ~= "WHISPER" or not Relay.On() then return false end
 	local flag, body = tostring(text):match("^RL~([LP])~(.*)$")
 	if not flag then return false end
@@ -3106,12 +3122,12 @@ function Relay.HandleIn(dist, sender, text)
 		return true
 	end
 	local ahead = flag == "L" and FirstSanction(origin, body, now) -- (1.6.0)
-	local set = WithHop("L", sender, ToReporters, flag, origin, body, sender, ahead)
+	local set = WithHop("L", sender, ToReporters, flag, origin, body, sender, ahead, originGuard)
 	-- (1.4.6) To the other relays that answered our pings too (hop 1b, RX): each hands it to its
 	-- own reporters. Without this every live relay was an island of the guilds registered with it
 	-- (the dev's cousin saw other guilds and other numbers, 2026-11-05). A relay forwards RX no
 	-- further, and a word already taken is not sent across again.
-	if fresh then Across(flag, origin, body, set, ahead) end
+	if fresh then Across(flag, origin, body, set, ahead, originGuard) end
 	return true
 end
 
@@ -3496,7 +3512,7 @@ function Relay.NotFound(text)
 	return true
 end
 
-ns.Comm.Handle("RL", function(...) Relay.HandleIn(...) end)
+ns.Comm.Handle("RL", function(dist, sender, text) Relay.HandleIn(dist, sender, text) end)
 ns.Comm.Handle("RM", function(...) Relay.HandleRelayed(...) end)
 ns.Comm.Handle("RG", function(...) Relay.HandleGuild(...) end)
 ns.Comm.Handle("RY", function(...) Relay.HandleAck(...) end)
