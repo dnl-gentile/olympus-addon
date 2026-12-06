@@ -2,3 +2,9 @@ dist/
 .DS_Store
 Olympus/TestBuild.lua
 Olympus/SignedLists.lua
+# Standalone editor source/packages are maintained in the private workspace.
+/tools/fxlab/
+/tools/fxlab-studio/
+/OlympusFxLab/
+/olympus-fxlab-studio/
+OlympusFxLab*.zip

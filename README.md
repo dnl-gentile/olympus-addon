@@ -3881,8 +3881,15 @@ sections cut to their opening and a link to the same section here. `scripts/chec
 is what the script makes, and that `scripts/curseforge-size.lua` measures its body under the
 budget (92,000 bytes).
 
+The standalone FX Lab editor is maintained and distributed separately from this public
+repository. Its source, assets and installable packages must not be committed here. The
+public layout API, consent checks and gamepad coverage remain part of Olympus; their
+contract tests require no editor implementation. `.gitignore` excludes the known private
+paths, and `scripts/check-private-paths.sh` also refuses forced additions in the Git index.
+
 ```bash
 bash scripts/check.sh                    # full repository checks used by CI
+bash scripts/check-private-paths.sh       # refuse tracked private editor source/packages
 bash scripts/check-affected.sh --base <verified-commit>  # complete mapped Arena modules plus shared checks
 luajit tests/check-affected-selector.lua   # dependency-selection policy, not addon coverage
 luajit tests/run.lua                      # offline tests: codec, roster, hierarchy, security, layers, decrees, channels
