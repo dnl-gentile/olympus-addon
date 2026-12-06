@@ -335,10 +335,12 @@ end
 -- confirmed in game). The council's list names no side (every councillor is Alliance), the code's Treasurer
 -- and the launch pins are Alliance characters: an Alliance client's names are as they were.
 -- (1.5.5) signedOnly: the Treasurer's pins only where the signed list names them (Relay.IsSignedRelay).
--- foreign, when supplied, notes names excluded only by region, for a plain pinned override.
-function Relay.Names(withSelf, signedOnly, foreign)
+-- foreign records excluded names for a plain pinned override. Peer checks also supply the
+-- sender's realm so a discovery destination cannot stand in for a qualified identity.
+function Relay.Names(withSelf, signedOnly, foreign, peerRealm)
 	local out, set, sameRegion = {}, {}, {}
 	foreign = foreign or {}
+	local peerRegion = ns.ForeverRegion(peerRealm)
 	local mine = ns.ShortName(ns.me or ""):lower()
 	local horde = ns.faction == "Horde"
 	local function Add(n, sourceScope)
@@ -346,6 +348,14 @@ function Relay.Names(withSelf, signedOnly, foreign)
 		local short = ns.ShortName(n)
 		local key = short:lower()
 		local allowed, explicitLocal = Relay.RegionAllows(n, sourceScope)
+		if peerRealm then
+			local raw = ns.RealmOf(n) or sourceScope
+			local region = ns.ForeverRegion(raw)
+			if region then
+				explicitLocal = region == peerRegion and ns.ForeverFamily(raw) == ns.ForeverFamily(peerRealm)
+				allowed = allowed and explicitLocal
+			end
+		end
 		if not allowed then foreign[key] = true return end
 		if explicitLocal then sameRegion[key] = true end
 		if key == "" or set[key] or (not withSelf and key == mine) then return end
@@ -360,7 +370,8 @@ function Relay.Names(withSelf, signedOnly, foreign)
 		local names = ns.ScopedCouncilNames()
 		c = names and { names = names, realm = ns.group }
 	end
-	if not horde and type(c) == "table" and type(c.names) == "table" then
+	if not horde and type(c) == "table" and type(c.names) == "table"
+		and not (peerRealm and coarse and c.realm == family) then
 		local list = {}
 		for _, name in pairs(c.names) do list[#list + 1] = name end
 		table.sort(list)
@@ -374,7 +385,9 @@ function Relay.Names(withSelf, signedOnly, foreign)
 	if ns.KingCharacter then Add(ns.KingCharacter(), type(ns.KingRealm) == "function" and ns.KingRealm() or nil) end
 	-- (1.4.6) A client with no signed list yet (a guild nobody handed it to) must still find a
 	-- relay to get it from: the launch's author and King, by code, on their Forever family alone.
-	if family then
+	-- The shipped launch pins are US characters. Unqualified destinations can
+	-- still discover the signed lists before the region is known.
+	if family and (not peerRealm or peerRegion == "US") then
 		local pins = horde and Relay.LAUNCH_PINS_HORDE or Relay.LAUNCH_PINS
 		for _, p in ipairs(type(pins) == "table" and pins[family] or {}) do Add(p) end
 	end
@@ -399,6 +412,7 @@ function Relay.PeerRealmAllowed(name)
 	local realm = type(name) == "string" and ns.RealmOf(name)
 	if not realm then return ns.realm ~= "?" end
 	if ns.ForeverFamily(realm) ~= own then return false end
+	if ns.realm ~= "?" and ns.ForeverRegion(realm) ~= ns.ForeverRegion(ns.realm) then return false end
 	if ns.realm == "?" then
 		-- A qualified role pin also identifies its region. The same name on a
 		-- different region is not this signed relay.
@@ -420,12 +434,23 @@ function Relay.PeerRealmAllowed(name)
 	return true
 end
 
-function Relay.IsRelay(name)
-	if not Relay.PeerRealmAllowed(name) or not Relay.RegionAllows(name) then return false end
-	local key = ns.ShortName(name or ""):lower()
-	if key == "" then return false end
-	for _, n in ipairs(Relay.Names(true)) do if n:lower() == key then return true end end
-	return false
+do
+	local function NamedRelay(name, signedOnly)
+		if not Relay.PeerRealmAllowed(name) or not Relay.RegionAllows(name) then return false end
+		local key = Lower(ns.ShortName(name or ""))
+		if key == "" then return false end
+		local peerRealm = ns.RealmOf(name) or ns.realm or "?"
+		for _, n in ipairs(Relay.Names(true, signedOnly, nil, peerRealm)) do
+			if n:lower() == key then return true end
+		end
+		return false
+	end
+
+	function Relay.IsRelay(name) return NamedRelay(name, false) end
+	-- (1.5.5) A signed relay: a name of Relay.Names(true) that the council's list, the author's characters,
+	-- the King's, the launch pins or a Treasurer the signed list names give; the code's Treasurer pins
+	-- alone make a relay, not a signed one (they are no mesh peer, and no RX is taken from them).
+	function Relay.IsSignedRelay(name) return NamedRelay(name, true) end
 end
 
 function Relay.OwnScopedRelay()
@@ -3644,16 +3669,6 @@ function Relay.HopTrusted()
 	if hop == "M" or hop == "X" or hop == "T" then return hopSender ~= nil and Relay.IsSignedRelay(hopSender) end
 	return true
 end
--- (1.5.5) A signed relay: a name of Relay.Names(true) that the council's list, the author's characters,
--- the King's, the launch pins or a Treasurer the signed list names give; the code's Treasurer pins
--- alone make a relay, not a signed one (they are no mesh peer, and no RX is taken from them).
-function Relay.IsSignedRelay(name)
-	if not Relay.PeerRealmAllowed(name) or not Relay.RegionAllows(name) then return false end
-	local key = Lower(ns.ShortName(name or ""))
-	if key == "" then return false end
-	for _, n in ipairs(Relay.Names(true, true)) do if n:lower() == key then return true end end
-	return false
-end
 function Relay.MeshPeer(name)
 	local key = Lower(ns.ShortName(name or ""))
 	return key ~= "" and mesh.Fresh(key, Now()) and Relay.IsSignedRelay(name)
@@ -3701,11 +3716,12 @@ Relay.LAUNCH_AUTHOR = { ForeverPvE = { Relay.LAUNCH_PINS.ForeverPvE[1] }, Foreve
 -- Whether `name` is one of the author's launch characters of its own Forever family.
 function Relay.IsLaunchAuthor(name)
 	if type(name) ~= "string" or name == "" or type(ns.ForeverFamily) ~= "function" then return false end
-	local full = ns.FullName(name)
-	local family = ns.ForeverFamily(ns.RealmOf(full) or "")
+	local realm = ns.RealmOf(ns.FullName(name, ns.realm))
+	if ns.ForeverRegion(realm) ~= "US" then return false end
+	local family = ns.ForeverFamily(realm)
 	local list = family and Relay.LAUNCH_AUTHOR[family]
 	if type(list) ~= "table" then return false end
-	local key = Lower(ns.ShortName(full))
+	local key = Lower(ns.ShortName(name))
 	for _, n in ipairs(list) do
 		if type(n) == "string" and Lower(ns.ShortName(n)) == key then return true end
 	end

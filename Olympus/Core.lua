@@ -139,6 +139,11 @@ local function ForeverFamily(realm)
 	local rules = type(realm) == "string" and realm:match("^CAMWOW%u%u%d+Realm%d+(%a+)$") or nil
 	return rules and ("Forever" .. rules) or nil
 end
+-- The native region distinguishes characters on identically named rulesets.
+function ns.ForeverRegion(realm)
+	return type(realm) == "string" and realm:match("^CAMWOW(%u%u)%d+Realm%d+%a+$") or nil
+end
+
 -- Only a native player GUID selects a coarse mapping. A nonzero native realm ID
 -- or an existing raw observation contradicting that mapping vetoes it.
 local function ObservedFamily(id)
@@ -1181,12 +1186,13 @@ ns.AUTHOR_REALM = "ClassicBetaPvP" -- his realm group, where only he carries tha
 -- WoW account: one key, the same on every character of it). His client signs its own looks at a realm
 -- group's census with it, and every client checks them (Data.lua's QA). Empty: nothing signed or taken.
 ns.AUTHOR_ATTEST_PK = "qkuKwc3r9As9NZIoRP19pCMdpaGC6J0EtdhwE1_dcg0"
--- With a family-only login, a qualified peer and a qualified pin must both
--- name this family and agree on their explicit region. Linked subrealms count.
+-- Signed character pins use a region and a ruleset. Census and lists still
+-- share their family store across regions.
 local function SamePinGroup(realm, pinRealm)
-	if ownScopeFamily and ns.realm == "?" then
-		return ForeverFamily(realm) == ownScopeFamily and ForeverFamily(pinRealm) == ownScopeFamily
-			and realm:match("^CAMWOW(%u%u)") == pinRealm:match("^CAMWOW(%u%u)")
+	local family, pinFamily = ForeverFamily(realm), ForeverFamily(pinRealm)
+	if ownScopeFamily and ns.realm == "?" and family ~= ownScopeFamily then return false end
+	if family or pinFamily then
+		return family ~= nil and family == pinFamily and ns.ForeverRegion(realm) == ns.ForeverRegion(pinRealm)
 	end
 	return ns.GroupOf(realm) == ns.GroupOf(pinRealm)
 end
@@ -1419,7 +1425,7 @@ function ns.IsTreasurerMail(name)
 	local short = ns.ShortName(name)
 	local pins = ns.TreasurerPins()
 	for i = 2, #pins do
-		if short == ns.ShortName(pins[i]) then return OfGroup(name, ns.RealmOf(pins[i])) end
+		if short == ns.ShortName(pins[i]) and OfGroup(name, ns.RealmOf(pins[i])) then return true end
 	end
 	return false
 end
@@ -1431,7 +1437,7 @@ function ns.IsTreasurerCharacter(name)
 	if type(name) ~= "string" or name == "" then return false end
 	local short = ns.ShortName(name)
 	for _, pin in ipairs((ns.TreasurerPins())) do
-		if short == ns.ShortName(pin) then return OfGroup(name, ns.RealmOf(pin)) end
+		if short == ns.ShortName(pin) and OfGroup(name, ns.RealmOf(pin)) then return true end
 	end
 	return false
 end
@@ -1634,6 +1640,11 @@ function ns.IsHighCouncillor(name)
 	local names = c.names
 	if ownScopeFamily and ns.realm == "?" then names = ns.ScopedCouncilNames() end
 	if not names or not names[ns.ShortName(name):lower()] then return false end
+	local family = ns.OwnForeverFamily()
+	if family and (c.realm == nil or c.realm == family) then
+		-- HS1's short names on a whole family identify no other region.
+		return ns.realm ~= "?" and OfGroup(name, ns.realm)
+	end
 	return OfListGroup(name, c.realm)
 end
 

@@ -435,6 +435,96 @@ for _, role in ipairs({
 	end)
 end
 
+-- Identity pins live in a family-wide store, including on a different regional client.
+local function RegionClient(region)
+	local c = Client()
+	c.profileRealm = "CAMWOW" .. region .. "1Realm1PvE"
+	c:Emit("ADDON_LOADED", "Olympus"); c:Emit("PLAYER_LOGIN")
+	local ns = c.ns
+	ns.Comm = { Handle = function() end, RelayPieces = function() end }
+	ns.PlayerMenu = { Add = function() end }
+	setfenv(assert(loadfile(ROOT .. "Olympus/Workshop.lua")), c.env)("Olympus", ns)
+	setfenv(assert(loadfile(ROOT .. "Olympus/Relay.lua")), c.env)("Olympus", ns)
+	return ns
+end
+
+for _, role in ipairs({
+	{ "author", "IsAuthorName" }, { "king", "IsKingCharacter" }, { "queen", "IsQueenCharacter" },
+	{ "treasurer", "IsTreasurerCharacter" }, { "quaestor", "IsQuaestorName" },
+	{ "speedrunner", "IsSpeedrunnerName" },
+}) do
+	test("regional identity: resolved client checks the signed " .. role[1] .. " home", function()
+		for _, region in ipairs({ "US", "EU" }) do
+			local ns = RegionClient(region)
+			local pin = "Lida Fenn-CAMWOWUS2Realm1PvE"
+			local text = "HT1~17~ForeverPvE~0~^" .. role[1] .. "^Alliance^" .. pin
+			ns.Sign = { Plausible = function(sig) return sig == "ab" end,
+				Verify = function(bytes, sig) return bytes == text and sig == "ab" end }
+			eq(ns.Workshop.TakeTitles(text .. "~ab"), true)
+			local peer = ns[role[2]]
+			eq(peer(pin), true)
+			eq(peer("Lida Fenn-CAMWOWUS1Realm5PvE"), true, "linked subrealm")
+			eq(peer("Lida Fenn-CAMWOWEU1Realm5PvE"), false, "different region")
+			eq(peer("Lida Fenn-CAMWOWUS1Realm5PvP"), false, "different ruleset")
+			eq(peer("Lida Fenn-?"), false)
+			eq(peer("Lida Fenn"), region == "US", "server-local name")
+			eq(ns.GroupOf("CAMWOWEU1Realm5PvE"), ns.GroupOf("CAMWOWUS1Realm5PvE"), "shared census group")
+			eq(ns.rdb.councilTitles.blob, text .. "~ab", "original signed record")
+		end
+	end)
+end
+
+test("regional identity: each qualified treasury mail appointment remains usable", function()
+	local ns = RegionClient("US")
+	local text = "HT1~17~ForeverPvE~0~^treasurer^Alliance^Treasury Lead-CAMWOWUS1Realm5PvE,"
+		.. "Mail Clerk-CAMWOWEU1Realm2PvE,Mail Clerk-CAMWOWUS2Realm1PvE"
+	ns.Sign = { Plausible = function(sig) return sig == "ab" end,
+		Verify = function(bytes, sig) return bytes == text and sig == "ab" end }
+	eq(ns.Workshop.TakeTitles(text .. "~ab"), true)
+	for _, region in ipairs({ "US", "EU", "AU" }) do
+		local peer = "Mail Clerk-CAMWOW" .. region .. "1Realm4PvE"
+		eq(ns.IsTreasurerMail(peer), region ~= "AU")
+		eq(ns.IsTreasurerCharacter(peer), region ~= "AU")
+	end
+end)
+
+test("regional identity: launch authors and bootstrap relays have a regional home", function()
+	for _, region in ipairs({ "US", "EU" }) do
+		local ns = RegionClient(region)
+		local relay = ns.Relay
+		local name = relay.LAUNCH_AUTHOR.ForeverPvE[1]
+		eq(relay.IsLaunchAuthor(name .. "-CAMWOWUS1Realm5PvE"), true)
+		eq(relay.IsLaunchAuthor(name .. "-CAMWOWEU1Realm5PvE"), false)
+		eq(relay.IsLaunchAuthor(name), region == "US")
+		eq(relay.IsRelay(name), region == "US"); eq(relay.IsSignedRelay(name), region == "US")
+		local destinations = table.concat(relay.Names(true), ",")
+		assert(destinations:find(name, 1, true), "discovery remains available")
+	end
+end)
+
+test("regional identity: a signed relay needs its native region even without routing metadata", function()
+	local ns = RegionClient("AU")
+	local text = "HT1~17~ForeverPvE~0~^author^Alliance^West Author-CAMWOWUS1Realm5PvE,Local Author-CAMWOWAU1Realm1PvE"
+	ns.Sign = { Plausible = function(sig) return sig == "ab" end,
+		Verify = function(bytes, sig) return bytes == text and sig == "ab" end }
+	eq(ns.Workshop.TakeTitles(text .. "~ab"), true)
+	eq(ns.Relay.IsRelay("West Author"), false); eq(ns.Relay.IsSignedRelay("West Author"), false)
+	eq(ns.Relay.IsSignedRelay("Local Author"), true)
+	eq(ns.Relay.IsSignedRelay("Local Author-CAMWOWEU1Realm5PvE"), false)
+end)
+
+test("regional identity: learned cross-region census members do not expand a local council identity", function()
+	local ns = RegionClient("US")
+	local text = "HS1~18~ForeverPvE~Rated Fenn"
+	ns.Sign = { Plausible = function(sig) return sig == "ab" end,
+		Verify = function(bytes, sig) return bytes == text and sig == "ab" end }
+	eq(ns.Workshop.TakeCouncil(text .. "~ab"), true)
+	ns.db.links = { CAMWOWEU1Realm2PvE = "ForeverPvE" }
+	eq(ns.IsHighCouncillor("Rated Fenn-CAMWOWUS2Realm2PvE"), true)
+	eq(ns.IsHighCouncillor("Rated Fenn-CAMWOWEU1Realm2PvE"), false)
+	eq(ns.rdb.council.blob, text .. "~ab"); eq(ns.db.links.CAMWOWEU1Realm2PvE, "ForeverPvE")
+end)
+
 test("realm recovery own scope: one rules timer tracks shipped titles and late native scope in TOC order", function()
 	for _, late in ipairs({ false, true }) do
 		local r = { rev = 2, on = true, at = 1796300000, versions = { "1.6.5" } }
