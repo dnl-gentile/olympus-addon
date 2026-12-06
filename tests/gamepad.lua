@@ -812,6 +812,11 @@ local function NewClient(opts)
 	E.UnitFullName = function(unit) local u = U(unit); if u then return u.name, u.realm end end
 	E.UnitName = function(unit) local u = U(unit); if u then return u.name, u.realm ~= C.realmName and u.realm or nil end end
 	E.UnitGUID = function(unit) local u = U(unit); return u and u.guid end
+	-- PlayerScriptDocumentation: the sixth and seventh GUID lookup results are the player's name and realm.
+	E.GetPlayerInfoByGUID = function(guid)
+		for _, u in pairs(C.units) do if u.guid == guid then return "Warrior", "WARRIOR", "Human", "Human", 2, u.name, u.realm end end
+		return nil
+	end
 	E.UnitFactionGroup = function(unit) if U(unit) then return "Alliance", "Alliance" end end
 	E.UnitExists = function(unit) return U(unit) ~= nil end
 	-- Forever's generated UnitDocumentation exposes UnitIsVisible separately from UnitExists.
@@ -2675,6 +2680,15 @@ test("gamepad pass 0: the offline tests switch the gamepad UI the game's way (it
 	if rawget(_G, "GamepadStyle") then eq(GamepadStyle(nil), nil, "nothing replaced") end
 end)
 
+test("gamepad model: ordinary login can recover its own native GUID information before any duel", function()
+	local C, ns = Session(true)
+	local guid = C.env.UnitGUID("player")
+	local _, _, _, _, _, name, realm = C.env.GetPlayerInfoByGUID(guid)
+	eq(name, C.units.player.name); eq(realm, C.realmName)
+	eq(C.env.GetPlayerInfoByGUID("Player-1-EEEEEEEE"), nil)
+	eq(ns.CurrentRealm(), C.realmName)
+end)
+
 test("gamepad pass 0: the model offers nothing Forever's client lacks (tests/fixtures/forever-api.lua): its globals, its namespaces' members, its frames' methods, its Enum values", function()
 	local C = NewClient({})
 	World(C, {})
@@ -3466,10 +3480,7 @@ local function DuelScene(C)
 		for _, t in ipairs({ "player", "target", "focus", "mouseover" }) do local u = U(t) if u and u.guid == guid then return t end end
 		return nil
 	end
-	E.GetPlayerInfoByGUID = function(guid)
-		for _, u in pairs(C.units) do if u.guid == guid then return "Warrior", "WARRIOR", "Human", "Human", 2, u.name, u.realm end end
-		return nil
-	end
+
 	E.UnitRace = function(unit) if U(unit) then return "Human", "Human", 1 end end
 	E.UnitSex = function(unit) if U(unit) then return 2 end end
 	E.UnitPowerType = function(unit) if U(unit) then return 1, "RAGE" end end
