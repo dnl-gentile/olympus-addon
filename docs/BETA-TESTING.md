@@ -4,6 +4,30 @@ An automated pass and an in-game pass are different evidence. Record both. A gre
 repository check means the Lua, fixtures and package invariants passed offline; it does not mean
 that a World of Warcraft client, gamepad flow or exchange between real players was observed.
 
+## Forever realm identity on native servers 6923 and 6929
+
+Log in on either affected server and open `/oly bug`. With both native realm IDs at zero,
+the GUID server 6923 should resolve to `CAMWOWUS1Realm5PvE` and 6929 should resolve to
+`CAMWOWUS2Realm3PvE`. Both should show `ForeverPvE` as the census group. Compare the
+existing guild approval, switch between mouse and gamepad, and open the Chat tab. A verified
+ordinary member with a fresh roster should be able to use [Olympus] and choose PvE in its
+picker. A pending or revoked guild should see its approval status and have no access to the
+conversation. Verify an ordinary member cannot enter the Captains or Lords rooms.
+
+The exact ID/name pairs are recorded in the US/AU table of the
+[pre-launch Blizzard API observations](https://mhuijskens.com/WoWForever/Api/).
+Both IDs also occur in native guild rosters from four known PvE clients
+([#76](https://github.com/dnl-gentile/olympus-addon/issues/76),
+[#79](https://github.com/dnl-gentile/olympus-addon/issues/79),
+[#110](https://github.com/dnl-gentile/olympus-addon/issues/110) and
+[#120](https://github.com/dnl-gentile/olympus-addon/issues/120)).
+Blizzard documents that guild members share a ruleset and faction in its
+[Forever guide](https://news.blizzard.com/en-us/article/24315821/wow-foreverwhats-new-and-what-feels-familiar).
+
+On an unlisted shard, a qualified native guild roster row for the player's exact GUID and
+character name can identify the raw realm after login. Another player's row cannot. A
+conflict between independent native observations should leave the identity unresolved.
+
 ## Olympus 1.6.2 live check
 
 Close and reopen Forever on a character whose role tabs disappeared on build 71037. Use `/oly bug` and check that realm is a named Forever realm and census is its existing ruleset group, with the prior signed lists held. Open the Church or High Council tab belonging to that character and confirm the prior assignments. Keep a character on another ruleset separate. A prior signed claim for this exact character can recover IDs outside the shipped native map. Unknown IDs with neither a native observation nor a valid prior own claim remain unknown.
@@ -493,3 +517,16 @@ that holds S's BattleTag (step 6), plus a named moderator's client (M) for the t
     game's own guild chat (`/g hi`) never changes that count.
 23. A character of the King's game account (once the King's own character logged in on it) and a
     councillor's client C that asks for BattleTags: C's BattleTags page never lists that character.
+
+## Provisional census relays in mixed versions
+
+With no reachable official relay, put two 1.6.6 clients from different federation guilds
+of the same faction, region and ruleset in a party. Use a fresh census without a saved
+relay list. Check that the clients elect each other and that census snapshots reach both guilds.
+
+Repeat with a 1.6.5 candidate visible only through the party, an existing Who result, or
+a recent guild hello. The 1.6.6 client sends the discovery question that 1.6.5 ignores.
+Check that a 1.6.5 candidate in quiet mode stays silent, including when it went quiet after
+its hello. Discovery from these sources requires 1.6.6 on the responding client. A visible
+1.6.5 candidate on the pre-existing signed relay candidate list or among recent census
+reporters can still be elected through that route.

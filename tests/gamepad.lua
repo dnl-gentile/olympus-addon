@@ -812,6 +812,11 @@ local function NewClient(opts)
 	E.UnitFullName = function(unit) local u = U(unit); if u then return u.name, u.realm end end
 	E.UnitName = function(unit) local u = U(unit); if u then return u.name, u.realm ~= C.realmName and u.realm or nil end end
 	E.UnitGUID = function(unit) local u = U(unit); return u and u.guid end
+	-- PlayerScriptDocumentation: the sixth and seventh GUID lookup results are the player's name and realm.
+	E.GetPlayerInfoByGUID = function(guid)
+		for _, u in pairs(C.units) do if u.guid == guid then return "Warrior", "WARRIOR", "Human", "Human", 2, u.name, u.realm end end
+		return nil
+	end
 	E.UnitFactionGroup = function(unit) if U(unit) then return "Alliance", "Alliance" end end
 	E.UnitExists = function(unit) return U(unit) ~= nil end
 	-- Forever's generated UnitDocumentation exposes UnitIsVisible separately from UnitExists.
@@ -2117,6 +2122,8 @@ local function InClick(C, fn)
 	if not ok then error(err, 0) end
 end
 
+assert(loadfile(ROOT .. "tests/prat-chat-marks.lua"))(test, eq, Session, GP)
+
 test("council bulletin: census cards, narrow layout, event planning and both input transitions", function()
 	local C, ns = Session(true)
 	GP.Covers("council-bulletin")
@@ -2671,6 +2678,15 @@ test("gamepad pass 0: the offline tests switch the gamepad UI the game's way (it
 	end
 	-- And run.lua's own guard, at the end of each of its tests (where it runs): nothing replaced so far.
 	if rawget(_G, "GamepadStyle") then eq(GamepadStyle(nil), nil, "nothing replaced") end
+end)
+
+test("gamepad model: ordinary login can recover its own native GUID information before any duel", function()
+	local C, ns = Session(true)
+	local guid = C.env.UnitGUID("player")
+	local _, _, _, _, _, name, realm = C.env.GetPlayerInfoByGUID(guid)
+	eq(name, C.units.player.name); eq(realm, C.realmName)
+	eq(C.env.GetPlayerInfoByGUID("Player-1-EEEEEEEE"), nil)
+	eq(ns.CurrentRealm(), C.realmName)
 end)
 
 test("gamepad pass 0: the model offers nothing Forever's client lacks (tests/fixtures/forever-api.lua): its globals, its namespaces' members, its frames' methods, its Enum values", function()
@@ -3464,10 +3480,7 @@ local function DuelScene(C)
 		for _, t in ipairs({ "player", "target", "focus", "mouseover" }) do local u = U(t) if u and u.guid == guid then return t end end
 		return nil
 	end
-	E.GetPlayerInfoByGUID = function(guid)
-		for _, u in pairs(C.units) do if u.guid == guid then return "Warrior", "WARRIOR", "Human", "Human", 2, u.name, u.realm end end
-		return nil
-	end
+
 	E.UnitRace = function(unit) if U(unit) then return "Human", "Human", 1 end end
 	E.UnitSex = function(unit) if U(unit) then return 2 end end
 	E.UnitPowerType = function(unit) if U(unit) then return 1, "RAGE" end end
@@ -5012,8 +5025,18 @@ end)
 -- of the sub-realm he logs in on first.
 test("gamepad recruiting (1.5.9): a Forever character's choices follow him to another sub-realm of his family; 1.5.8's are found", function()
 	for _, initialPad in ipairs({ false, true }) do
-		local function On(sub) return { realmFrom = function() return sub end, surname = "Recruiter" } end
-		local C, ns = Session(initialPad, On("CAMWOWUS2Realm1PvE"))
+		local function On(id)
+			return {
+				realmFrom = function(gns) return assert(gns.FOREVER_REALMS_BY_ID[id]) end,
+				surname = "Recruiter",
+				setup = function(C)
+					C.units.player.guid = ("Player-%d-00000001"):format(id)
+					C.env.GetRealmID = function() return id end
+					C.env.GetNativeRealmID = function() return id end
+				end,
+			}
+		end
+		local C, ns = Session(initialPad, On(6796))
 		local R, L = ns.Recruit, ns.L
 		assert(ns.splitNames and ns.me == "Tester Recruiter-CAMWOWUS2Realm1PvE", "a Forever character: " .. tostring(ns.me))
 		RecruitClick(C, R, "recruit-whisper-toggle")
@@ -5023,7 +5046,7 @@ test("gamepad recruiting (1.5.9): a Forever character's choices follow him to an
 		local kept = { recruiting = "on", arrival = "queue", accept = "-", auto = "-", scan = "on", popups = "on",
 			ads = 5, channels = "rotate" }
 		SameShown(RecruitingShown(R, L), kept, "set on Realm1")
-		local C2, ns2 = NextSession(C, initialPad, "login", On("CAMWOWUS2Realm5PvE"))
+		local C2, ns2 = NextSession(C, initialPad, "login", On(6931))
 		eq(ns2.me, "Tester Recruiter-CAMWOWUS2Realm5PvE", "the same character on another sub-realm")
 		SameShown(RecruitingShown(ns2.Recruit, L), kept, "on Realm5 after a login")
 		NoErrors(C2, "another sub-realm")
@@ -5035,7 +5058,7 @@ test("gamepad recruiting (1.5.9): a Forever character's choices follow him to an
 		choices["Tester Recruiter"] = nil
 		choices["Tester Recruiter-CAMWOWUS2Realm1PvE"] = { guild = guild, enabled = true, queueOnly = true }
 		choices["Tester Recruiter-CAMWOWUS2Realm5PvE"] = { guild = guild, enabled = false }
-		local C3, ns3 = NextSession(C2, initialPad, "login", On("CAMWOWUS2Realm1PvE"))
+		local C3, ns3 = NextSession(C2, initialPad, "login", On(6796))
 		local shown = RecruitingShown(ns3.Recruit, L)
 		eq(shown.recruiting, "on", "1.5.8's choice of the sub-realm he logs in on is found")
 		eq(shown.arrival, "queue")
@@ -5043,7 +5066,7 @@ test("gamepad recruiting (1.5.9): a Forever character's choices follow him to an
 		assert(now["Tester Recruiter"], "moved under the name alone")
 		eq(now["Tester Recruiter-CAMWOWUS2Realm1PvE"], nil)
 		eq(now["Tester Recruiter-CAMWOWUS2Realm5PvE"], nil, "the older one goes")
-		local C4, ns4 = NextSession(C3, initialPad, "login", On("CAMWOWUS2Realm5PvE"))
+		local C4, ns4 = NextSession(C3, initialPad, "login", On(6931))
 		eq(ns4.Recruit.IsWhisperRecruiting(), true, "and it follows him back to Realm5")
 		NoErrors(C3, "1.5.8's choice"); NoErrors(C4, "1.5.8's choice on another sub-realm")
 	end
@@ -5314,15 +5337,23 @@ test("gamepad recruiting pause (1.6.0): Pause recruiting asks for how long; noth
 		C3.now = C3.now + 300; C3.Advance(300)
 		eq(ns3.Dialog.Find("OLYMPUS_RECRUIT_ANNOUNCEMENT"), nil)
 		-- Its end: a chat line, and a JOIN pops up again.
+		local function ResumeLines(client, first)
+			local count = 0
+			for i = first, #client.printed do
+				if client.printed[i]:find(L.RECRUIT_RESUMED, 1, true) then count = count + 1 end
+			end
+			return count
+		end
 		local printed = #C3.printed
 		local left = ends - C3.now
 		C3.now = C3.now + left - 1; C3.Advance(left - 1)
 		eq(R3.Paused(), true, "a second before its end")
-		C3.now = C3.now + 2; C3.Advance(2)
+		C3.now = C3.now + 2
+		C3.Fire("GUILD_ROSTER_UPDATE", false) -- the roster arrives after expiry, before the timer callback
+		C3.Advance(2)
 		eq(R3.Paused(), false, "over at its end")
-		local said = false
-		for i = printed + 1, #C3.printed do if C3.printed[i]:find(L.RECRUIT_RESUMED, 1, true) then said = true end end
-		eq(said, true, "a chat line says recruiting resumed")
+		C3.Fire("GUILD_ROSTER_UPDATE", false)
+		eq(ResumeLines(C3, printed + 1), 1, "exactly one chat line says recruiting resumed")
 		-- (The ads' reminder may open its draft first now: closed, a JOIN's command waits for it.)
 		C3.now = C3.now + 30; C3.Advance(1)
 		local ad = ns3.Dialog.Find("OLYMPUS_RECRUIT_ANNOUNCEMENT")
@@ -5339,6 +5370,13 @@ test("gamepad recruiting pause (1.6.0): Pause recruiting asks for how long; noth
 		eq(R3.Paused(), false, "Resume")
 		Check(C3.ledger, "recruiting resumed")
 		NoErrors(C3, "recruiting resumed")
+
+		-- The same save logged in after expiry has no live timer and needs no announcement.
+		local offline, old = NextSession(C2, initialPad, "login", { setup = function(N) N.now = ends + 1 end })
+		eq(old.Recruit.Paused(), false, "a pause that ended offline is over at login")
+		eq(old.Recruit.Resume(), false, "the expired saved pause was cleared")
+		eq(ResumeLines(offline, 1), 0, "no resume message for an offline expiry")
+		NoErrors(offline, "recruiting after an offline expiry")
 	end
 	GP.Covers("popup-focus")
 end)

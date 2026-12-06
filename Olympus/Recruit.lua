@@ -2105,6 +2105,8 @@ SchedulePauseEnd = function()
 	local at = PauseEnd()
 	if not at then
 		local saved = recruitingGuild and RecruitmentPreference(recruitingGuild)
+		-- A roster refresh can see expiry before this session's timer gets to announce it.
+		if pauseTimer and saved and pauseTimer.at == tonumber(saved.pauseUntil) then return end
 		if saved and saved.pauseUntil then saved.pauseUntil = nil end
 		pauseTimer = nil
 		return

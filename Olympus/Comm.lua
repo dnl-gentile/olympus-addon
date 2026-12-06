@@ -1530,6 +1530,7 @@ local toldLocked = false -- ...and about a channel locked against us
 local healAt = {}        -- healing call -> when it was last made (HEAL_GAP)
 local healPending, rolePending = false, false
 local healRefused = false -- the game refused one of these calls to addons: no more this session
+local joinRefused = false -- a native refusal also ends automatic channel joins for this session
 local joinTries = 0      -- JoinChannelByName calls: one failed join counts once, however many notices say so
 
 local function GuardFor(name)
@@ -1818,6 +1819,11 @@ end
 -- the first refusal ends healing for the session: never a string of "blocked" warnings.
 function Comm.OnActionRefused(addon, func)
 	if addon ~= ADDON or type(func) ~= "string" then return end
+	if func == "JoinChannelByName" or func == "JoinChannelByName()" then
+		if not joinRefused then ns.Log("channel joins off for this session: the game refused %s", func) end
+		joinRefused = true
+		return
+	end
 	if func:find("SetChannelPassword", 1, true) or func:find("ChannelUn", 1, true) or func:find("ChannelModerate", 1, true) then
 		healRefused = true
 		ns.Log("channel healing off for this session: the game refused %s", func)
@@ -1834,6 +1840,7 @@ function Comm.GuardStats()
 		moderation = g.moderation, announce = g.announce, seen = g.seen, watched = g.watched == true,
 		banned = Size(g.banned), muted = Size(g.muted), password = g.password ~= nil,
 		locked = g.locked and { why = g.locked.why, tries = g.locked.tries, nextIn = math.max(0, (g.locked.nextAt or now) - now) },
+		joinRefused = joinRefused,
 	}
 end
 
@@ -1873,6 +1880,7 @@ function Comm.JoinChannel()
 	-- Locked against us (a password or a ban): not before the next try is due (Locked).
 	local lock = guard.name == name and guard.locked
 	if lock and ns.Now() < (lock.nextAt or 0) then return end
+	if joinRefused then return end
 	joinTries = joinTries + 1
 	ns.Log("joining channel %s%s", name, password and " (sealed)" or "")
 	watch = nil -- time off this channel says nothing about what we hear on it (election guard)

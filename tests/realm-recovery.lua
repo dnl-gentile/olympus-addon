@@ -534,3 +534,255 @@ test("realm recovery own census: native RP publication uses first-hand observati
 		eq(D.SayGroupDetails(), false, "the author's capsule stays private to its publisher")
 	end
 end)
+
+test("realm recovery PvE native shards: family evidence alone selects the census without inventing a player realm", function()
+	for _, id in ipairs({ 6923, 6929 }) do
+		local unknown, pve, pvp = {}, {}, {}
+		local c = Client({ realms = { ["?"] = unknown, ForeverPvE = pve, ForeverPvP = pvp } })
+		c.ns.FOREVER_REALMS_BY_ID[id] = nil -- Exercise the family-only fallback without the exact directory entry.
+		c.guid = "Player-" .. id .. "-00000001"
+		c:Emit("ADDON_LOADED", "Olympus"); c:Emit("PLAYER_LOGIN")
+		eq(c.ns.group, "ForeverPvE"); eq(c.ns.rdb, pve)
+		eq(c.ns.realm, "?"); eq(c.ns.me, "Lida Fenn"); eq(c.ns.db.nativeRealmNames, nil)
+		eq(c.ns.RealmScopeReady(), true); eq(c.ns.RealmIdentityReady(), false)
+		c:Chat("Other Player-CAMWOWUS1Realm3PvE", "Player-" .. id .. "-00000002")
+		eq(c.ns.realm, "?"); eq(c.ns.db.nativeRealmNames, nil)
+		c:Emit("PLAYER_ENTERING_WORLD"); c:Emit("PLAYER_LOGIN")
+		eq(c:Count("INIT"), 1); eq(c:Count("LOGIN"), 1)
+		c.env.GetNativeRealmID = function() return 6796 end
+		c:Emit("UNIT_NAME_UPDATE", "player")
+		eq(c.ns.group, "?"); eq(c.ns.rdb, unknown); eq(c.ns.OwnForeverFamily(), nil)
+		eq(c.ns.IsOwnAuthor(), false); eq(c.ns.db.realms.ForeverPvP, pvp)
+	end
+end)
+
+test("realm recovery PvE chat picker: native family alone selects only PvE across input modes", function()
+	local client = assert(loadfile(ROOT .. "tests/gamepad.lua"))("--debug")
+	for _, row in ipairs({ { 6923, false }, { 6929, true } }) do
+		local c, ns = client.Session(row[2], { surname = "Forrest", realmFrom = function(n)
+			n.FOREVER_REALMS_BY_ID[row[1]] = nil -- Keep the raw realm unavailable for this fallback test.
+			return ""
+		end,
+			setup = function(state)
+				state.units.player.guid = "Player-" .. row[1] .. "-00000001"
+				state.env.GetRealmID = function() return 0 end
+				state.env.GetNativeRealmID = function() return 0 end
+				state.env.GetPlayerInfoByGUID = function() return nil end
+			end })
+		eq(ns.OwnForeverFamily(), "ForeverPvE"); eq(ns.realm, "?")
+		eq(ns.Channels.MyKind(), "pve")
+		eq(ns.Channels.SetGroupView("pve"), true); eq(ns.Channels.SendTo(), "pve")
+		eq(ns.Channels.SetGroupView("pvp"), true); eq(ns.Channels.SendTo(), nil)
+		c.Switch(not row[2]); c.Advance(1)
+		eq(ns.Channels.MyKind(), "pve")
+		c.env.GetNativeRealmID = function() return 6796 end
+		c.Fire("UNIT_NAME_UPDATE", "player")
+		eq(ns.OwnForeverFamily(), nil); eq(ns.Channels.MyKind(), nil, "invalidate the picker with the family")
+	end
+end)
+
+test("realm recovery native roster can identify an unlisted shard only from this character's exact qualified row", function()
+	local c = Client()
+	c:Emit("ADDON_LOADED", "Olympus"); c:Emit("PLAYER_LOGIN")
+	local rows = {}
+	c.env.GetNumGuildMembers = function() return #rows end
+	c.env.GetGuildRosterInfo = function(i)
+		local row = rows[i]
+		return row[1], nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil, row[2]
+	end
+	rows = { { "Lida Fenn-" .. REALM, "Player-8999-00000002" }, { "Lida Fenn", c.guid } }
+	c:Emit("GUILD_ROSTER_UPDATE"); eq(c.ns.realm, "?")
+	rows[2][1] = "Lida-" .. REALM
+	c:Emit("GUILD_ROSTER_UPDATE"); eq(c.ns.realm, "?", "first name alone cannot replace a native surname")
+	rows[2][1] = "Lida-Fenn-" .. REALM
+	c.env.GetNativeRealmID = function() return 6794 end
+	c:Emit("GUILD_ROSTER_UPDATE"); eq(c.ns.realm, "?"); eq(c.ns.db.nativeRealmNames, nil)
+	c.env.GetNativeRealmID = function() return 0 end
+	c.env.issecretvalue = function(value) return value == rows[2][1] end
+	c:Emit("GUILD_ROSTER_UPDATE"); eq(c.ns.realm, "?")
+	c.env.issecretvalue = nil
+	c:Emit("GUILD_ROSTER_UPDATE"); eq(c.ns.realm, REALM); eq(c.ns.group, "ForeverPvP")
+	eq(c.ns.db.nativeRealmNames[8999], REALM); eq(c.ns.RealmIdentityReady(), true)
+	eq(c:Count("REALM_IDENTITY_CHANGED"), 1); eq(c:Count("INIT"), 1); eq(c:Count("LOGIN"), 1)
+end)
+
+test("realm recovery native roster disputes conflicting qualified observations on an unlisted shard", function()
+	for _, conflict in ipairs({ "duplicate", "GUID lookup" }) do
+		local c = Client()
+		c:Emit("ADDON_LOADED", "Olympus"); c:Emit("PLAYER_LOGIN")
+		local other = "CAMWOWEU1Realm8RP"
+		c.env.GetNumGuildMembers = function() return conflict == "duplicate" and 2 or 1 end
+		c.env.GetGuildRosterInfo = function(i)
+			local realm = i == 1 and REALM or other
+			return "Lida Fenn-" .. realm, nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil, c.guid
+		end
+		if conflict == "GUID lookup" then c.profileRealm = other end
+		c:Emit("GUILD_ROSTER_UPDATE")
+		eq(c.ns.group, "?", conflict); eq(c.ns.realm, "?"); eq(c.ns.db.nativeRealmNames[8999], false)
+		eq(c:Count("REALM_IDENTITY_CHANGED"), 0)
+	end
+end)
+
+test("realm recovery exact PvE shards: pending, verified and revoked members retain regional policy in both input styles", function()
+	local model = assert(loadfile(ROOT .. "tests/gamepad.lua"))("--debug")
+	for _, row in ipairs({ { 6923, "CAMWOWUS1Realm5PvE", false }, { 6929, "CAMWOWUS2Realm3PvE", true } }) do
+		local id, realm, pad = unpack(row)
+		local c, ns = model.Session(pad, { surname = "Forrest", realmFrom = function() return "" end,
+			setup = function(state)
+				state.now = 1795000000
+				state.units.player.guid = "Player-" .. id .. "-00000001"
+				state.units.player.rankIndex = 4
+				state.env.GetRealmID = function() return 0 end
+				state.env.GetNativeRealmID = function() return 0 end
+				state.env.GetPlayerInfoByGUID = function() return nil end
+				state.roster = {
+					{ "Tester Forrest", "Member", 4, 60, "Warrior", "Elwynn Forest", "", "", true, 0, "WARRIOR" },
+					{ "Zeusmaster Moss", "Leader", 0, 60, "Mage", "Stormwind City", "", "", true, 0, "MAGE" },
+				}
+			end })
+		eq(ns.realm, realm); eq(ns.me, "Tester Forrest-" .. realm); eq(ns.group, "ForeverPvE")
+		eq(ns.db.nativeRealmNames, nil, "a directory entry never poses as a local observation")
+		eq(ns.RealmIdentityReady(), true); eq(ns.FederationProgram.Active(), true)
+		eq(ns.UI.ChatAccess(), "pending"); eq(ns.Channels.CanUse("A"), false)
+		local guild = c.units.player.guild
+		local approval = { k = "A", at = c.now - 5, guild = guild, gm = "Zeusmaster Moss-" .. realm, by = "Council Witness-" .. realm }
+		ns.rdb.verify = { list = { [ns.Fold(guild)] = approval } }
+		eq(ns.Verify.Status(guild), "verified"); assert(ns.Roster.Fresh())
+		eq(ns.FederationProgram.LocalEnrollment(), guild); eq(ns.UI.ChatAccess(), nil)
+		eq(ns.Channels.CanUse("A"), true); eq(ns.Channels.CanUse("C"), false); eq(ns.Channels.CanUse("L"), false)
+		assert(ns.ChatWindow.Open("A")); c.Switch(not pad); c.Advance(1)
+		eq(ns.UI.ChatAccess(), nil)
+		ns.Roster.complete = false
+		eq(ns.UI.ChatAccess(), "roster"); eq(ns.Channels.CanUse("A"), false)
+		ns.Roster.complete = true
+		approval.k = "R"
+		eq(ns.UI.ChatAccess(), "revoked"); eq(ns.Channels.CanUse("A"), false)
+	end
+end)
+
+test("realm recovery exact PvE shards: reject contradictory raw names, native IDs, cached realms and protected GUIDs", function()
+	for _, conflict in ipairs({ "realm", "lookup", "cache", "id", "protected" }) do
+		local c = Client()
+		c.guid = "Player-6923-00000001"
+		local other = "CAMWOWEU1Realm5PvE"
+		if conflict == "realm" then c.realm = other
+		elseif conflict == "lookup" then c.profileRealm = other
+		elseif conflict == "cache" then c.env.OlympusDB.nativeRealmNames = { [6923] = other }
+		elseif conflict == "id" then c.env.GetRealmID = function() return 6929 end
+		else c.env.issecretvalue = function(value) return value == c.guid end end
+		c:Emit("ADDON_LOADED", "Olympus"); c:Emit("PLAYER_LOGIN")
+		eq(c.ns.realm, "?", conflict); eq(c.ns.group, "?", conflict); eq(c.ns.IsOwnAuthor(), false)
+	end
+end)
+
+test("realm recovery late contradiction: an exact native guild row disputes the active shipped shard", function()
+	local c = Client()
+	local rowRealm, reads = "CAMWOWUS1Realm5PvE", 0
+	c.guid = "Player-6923-00000001"
+	c:Emit("ADDON_LOADED", "Olympus"); c:Emit("PLAYER_LOGIN")
+	eq(c.ns.realm, rowRealm)
+	c.env.GetNumGuildMembers = function() return 40 end
+	c.env.GetGuildRosterInfo = function(i)
+		reads = reads + 1
+		if i == 37 then
+			return "Lida Fenn-" .. rowRealm, nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil, c.guid
+		end
+	end
+	c:Emit("GUILD_ROSTER_UPDATE")
+	eq(c.ns.realm, rowRealm)
+	rowRealm, reads = "CAMWOWEU1Realm5PvE", 0
+	c:Emit("GUILD_ROSTER_UPDATE")
+	eq(c.ns.realm, "?"); eq(c.ns.group, "?"); eq(c.ns.OwnForeverFamily(), nil); eq(c.ns.OnForever(), false)
+	eq(c.ns.db.nativeRealmNames[6923], false); eq(c.ns.rdb, c.ns.db.realms["?"])
+	eq(c.ns.IsOwnAuthor(), false); eq(c:Count("REALM_IDENTITY_CHANGED"), 1)
+	eq(reads, 1, "a stable roster position needs only our own row on subsequent updates")
+	eq(c:Count("INIT"), 1); eq(c:Count("LOGIN"), 1)
+end)
+
+test("realm recovery late contradiction: a native player lookup invalidates an already learned unlisted shard", function()
+	local c = Client()
+	c:Emit("ADDON_LOADED", "Olympus"); c:Emit("PLAYER_LOGIN")
+	local unknown = c.ns.rdb
+	c.env.GetNumGuildMembers = function() return 1 end
+	c.env.GetGuildRosterInfo = function()
+		return "Lida Fenn-" .. REALM, nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil, c.guid
+	end
+	c:Emit("GUILD_ROSTER_UPDATE")
+	eq(c.ns.realm, REALM); eq(c.ns.db.nativeRealmNames[8999], REALM)
+	c.profileRealm = "CAMWOWUS1Realm5PvE"
+	c:Emit("UNIT_NAME_UPDATE", "target"); eq(c.ns.realm, REALM)
+	c:Emit("UNIT_NAME_UPDATE", "player")
+	eq(c.ns.realm, "?"); eq(c.ns.group, "?"); eq(c.ns.rdb, unknown); eq(c.ns.OnForever(), false)
+	eq(c.ns.OwnForeverFamily(), nil); eq(c.ns.RealmScopeReady(), false); eq(c.ns.IsOwnAuthor(), false)
+	eq(c.ns.db.nativeRealmNames[8999], false)
+	c:Emit("GUILD_ROSTER_UPDATE"); c:Emit("PLAYER_ENTERING_WORLD")
+	eq(c:Count("REALM_IDENTITY_CHANGED"), 2); eq(c:Count("INIT"), 1); eq(c:Count("LOGIN"), 1)
+end)
+
+test("realm recovery late contradiction: independent native self identity remains checked after resolving", function()
+	for _, source in ipairs({ "own chat", "simultaneous player lookups" }) do
+		local c = Client()
+		c.profileRealm = REALM
+		c:Emit("ADDON_LOADED", "Olympus"); c:Emit("PLAYER_LOGIN")
+		eq(c.ns.realm, REALM)
+		local other = "CAMWOWUS1Realm5PvE"
+		if source == "own chat" then
+			c:Chat("Other Player-" .. other, "Player-8999-00000002")
+			eq(c.ns.realm, REALM)
+			c:Chat("Lida Fenn-" .. other, c.guid)
+		else
+			c.first, c.second = "Lida Fenn", REALM
+			c.profileRealm = other
+			c:Emit("UNIT_NAME_UPDATE", "player")
+		end
+		eq(c.ns.realm, "?", source); eq(c.ns.group, "?", source)
+		eq(c.ns.db.nativeRealmNames[8999], false); eq(c.ns.OnForever(), false)
+		eq(c:Count("INIT"), 1); eq(c:Count("LOGIN"), 1)
+	end
+end)
+
+test("realm recovery late contradiction: a Forever guild master does not inherit the beta Crown or King", function()
+	local function Master(c)
+		c.env.GetGuildInfo = function() return "Olympus", "Guild Master", 0 end
+		c:Emit("ADDON_LOADED", "Olympus"); c:Emit("PLAYER_LOGIN")
+		c.ns.db.accord = { v = c.ns.ACCORD_VERSION, yes = true }
+		c.ns.Comm = { Handle = function() end }
+		setfenv(assert(loadfile(ROOT .. "Olympus/King.lua")), c.env)("Olympus", c.ns)
+		assert(c.ns.IsMember())
+	end
+	local c = Client()
+	c.guid = "Player-6923-00000001"
+	Master(c)
+	eq(c.ns.King.IsKing(), false); eq(c.ns.IsCrown(), false)
+	c.profileRealm = "CAMWOWEU1Realm5PvE"
+	c:Emit("UNIT_NAME_UPDATE", "player")
+	eq(c.ns.realm, "?"); eq(c.ns.group, "?")
+	eq(c.ns.King.IsKing(), false); eq(c.ns.KingIsMaster(), false); eq(c.ns.KingUnpinned(), false)
+	eq(c.ns.IsCrown(), false); eq(c.ns.IsLord(), true, "the guild's real native rank still counts")
+	c.guid, c.profileRealm = "Player-6929-00000001", ""
+	c:Emit("PLAYER_ENTERING_WORLD")
+	eq(c.ns.realm, "CAMWOWUS2Realm3PvE"); eq(c.ns.King.IsKing(), false); eq(c.ns.IsCrown(), false)
+	eq(c:Count("INIT"), 1); eq(c:Count("LOGIN"), 1)
+	local beta = Client()
+	beta.realm, beta.first, beta.second = "ClassicBetaPvP", "Asmongold", "Asmongler"
+	Master(beta)
+	eq(beta.ns.realm, "ClassicBetaPvP"); eq(beta.ns.KingIsMaster(), true)
+	eq(beta.ns.IsCrown(), true); eq(beta.ns.King.IsKing(), true)
+end)
+
+test("realm recovery late contradiction: an unresolved Forever shard cannot confer a beta treasury relay seat", function()
+	local c = Client()
+	c.first, c.second, c.guid = "Pyralis", "Ashandar", "Player-6923-00000001"
+	c:Emit("ADDON_LOADED", "Olympus"); c:Emit("PLAYER_LOGIN")
+	c.ns.Comm = { Handle = function() end, RelayPieces = function() end }
+	setfenv(assert(loadfile(ROOT .. "Olympus/Relay.lua")), c.env)("Olympus", c.ns)
+	local relay = c.ns.Relay
+	eq(relay.IsOwnRelay(), false); eq(#c.ns.TreasurerPins(), 0)
+	c.profileName, c.profileRealm = "Pyralis Ashandar", "CAMWOWEU1Realm5PvE"
+	c:Emit("UNIT_NAME_UPDATE", "player"); eq(c.ns.group, "?")
+	eq(relay.IsOwnRelay(), false); eq(relay.IsOwnSignedRelay(), false); eq(#c.ns.TreasurerPins(), 0)
+	local beta = Client()
+	beta.first, beta.second, beta.realm = "Pyralis", "Ashandar", "ClassicBetaPvP"
+	beta:Emit("ADDON_LOADED", "Olympus"); beta:Emit("PLAYER_LOGIN")
+	eq(beta.ns.TreasurerPins()[1], beta.ns.me)
+end)
