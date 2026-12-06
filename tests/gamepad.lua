@@ -6034,12 +6034,32 @@ test("gamepad whisper recruiting: deliberate outreach and native invite copy in 
 		C.units.nameplate2 = { name = "Nearby", realm = "Realm", guid = "Player-1-00000004" }
 		C.units.nameplate97 = { name = "Last", realm = "Realm", guid = "Player-1-00000005" }
 		C.units.nameplate4 = { name = "Invisible", realm = "Realm", guid = "Player-1-00000006", visible = false }
+		local groups = ns.Data.Groups
+		ns.Data.Groups = function()
+			local rows = {
+				{ counted = false, fresh = true, validation = "origin-unknown", characters = 5000 },
+				{ counted = true, fresh = false, validation = "accepted", characters = 5000 },
+				{ counted = true, fresh = true, validation = "accepted", src = "heard", characters = 5000 },
+				{ counted = true, fresh = true, validation = "accepted", era = "beta", characters = 5000 },
+			}
+			if initialPad then
+				rows[#rows + 1] = { counted = true, fresh = true, validation = "accepted", characters = 1400 }
+				rows[#rows + 1] = { counted = true, fresh = true, validation = "accepted", characters = 800 }
+			end
+			return { rows = rows }
+		end
 		local sends = #(C.said or {})
 		InClick(C, function() eq(R.PromptOutreach(), true) end)
 		local draft = assert(ns.Dialog.Find("OLYMPUS_RECRUIT_OUTREACH"))
 		assert(Printed(ns.L.RECRUIT_WHISPER_SCAN:format(1, 0, 4, 3)), "nameplate indices above 40 are scanned")
 		assert(Printed(ns.L.RECRUIT_WHISPER_FILTERS:format(0, 1, 0, 0, 0, 1)), "hidden and duplicate units are counted")
-		eq(draft.editBox:GetText(), "Hey! Want to join Olympus? Over 45,000 strong across all servers and counting. Whisper JOIN if you're interested.")
+		ns.Data.Groups = groups
+		local expected = "Hey! Want to join Olympus II? "
+		if initialPad then expected = expected .. "Over 2,000 characters across servers and counting. " end
+		eq(draft.editBox:GetText(), expected .. "Whisper JOIN if you're interested.")
+		assert(#draft.editBox:GetText() <= 250)
+		local custom = "Interested in joining our weekend raids?"
+		draft.editBox:SetText(custom)
 		eq(#(C.said or {}), sends, "only a draft was opened")
 		C.Switch(not initialPad); C.Advance(1)
 		C.units.target = { name = "Other", realm = "Realm", guid = "Player-1-00000003" }
@@ -6048,6 +6068,8 @@ test("gamepad whisper recruiting: deliberate outreach and native invite copy in 
 		C.units.target = target
 		C.Click(draft.buttons[1])
 		eq(#C.said, sends + 1); eq(C.said[#C.said][2], "WHISPER"); eq(C.said[#C.said][3], "Newbie")
+		eq(C.said[#C.said][1], custom)
+		eq(draft.editBox:GetText(), custom, "the recruiter keeps their wording for the next recipient")
 		assert(draft.text:GetText():find("Nearby", 1, true), "the next visible name is ready for review")
 		C.Click(draft.buttons[1])
 		eq(#C.said, sends + 1, "each Send stays paced")
