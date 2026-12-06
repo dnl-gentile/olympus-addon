@@ -5337,15 +5337,23 @@ test("gamepad recruiting pause (1.6.0): Pause recruiting asks for how long; noth
 		C3.now = C3.now + 300; C3.Advance(300)
 		eq(ns3.Dialog.Find("OLYMPUS_RECRUIT_ANNOUNCEMENT"), nil)
 		-- Its end: a chat line, and a JOIN pops up again.
+		local function ResumeLines(client, first)
+			local count = 0
+			for i = first, #client.printed do
+				if client.printed[i]:find(L.RECRUIT_RESUMED, 1, true) then count = count + 1 end
+			end
+			return count
+		end
 		local printed = #C3.printed
 		local left = ends - C3.now
 		C3.now = C3.now + left - 1; C3.Advance(left - 1)
 		eq(R3.Paused(), true, "a second before its end")
-		C3.now = C3.now + 2; C3.Advance(2)
+		C3.now = C3.now + 2
+		C3.Fire("GUILD_ROSTER_UPDATE", false) -- the roster arrives after expiry, before the timer callback
+		C3.Advance(2)
 		eq(R3.Paused(), false, "over at its end")
-		local said = false
-		for i = printed + 1, #C3.printed do if C3.printed[i]:find(L.RECRUIT_RESUMED, 1, true) then said = true end end
-		eq(said, true, "a chat line says recruiting resumed")
+		C3.Fire("GUILD_ROSTER_UPDATE", false)
+		eq(ResumeLines(C3, printed + 1), 1, "exactly one chat line says recruiting resumed")
 		-- (The ads' reminder may open its draft first now: closed, a JOIN's command waits for it.)
 		C3.now = C3.now + 30; C3.Advance(1)
 		local ad = ns3.Dialog.Find("OLYMPUS_RECRUIT_ANNOUNCEMENT")
@@ -5362,6 +5370,13 @@ test("gamepad recruiting pause (1.6.0): Pause recruiting asks for how long; noth
 		eq(R3.Paused(), false, "Resume")
 		Check(C3.ledger, "recruiting resumed")
 		NoErrors(C3, "recruiting resumed")
+
+		-- The same save logged in after expiry has no live timer and needs no announcement.
+		local offline, old = NextSession(C2, initialPad, "login", { setup = function(N) N.now = ends + 1 end })
+		eq(old.Recruit.Paused(), false, "a pause that ended offline is over at login")
+		eq(old.Recruit.Resume(), false, "the expired saved pause was cleared")
+		eq(ResumeLines(offline, 1), 0, "no resume message for an offline expiry")
+		NoErrors(offline, "recruiting after an offline expiry")
 	end
 	GP.Covers("popup-focus")
 end)
