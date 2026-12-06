@@ -5025,8 +5025,18 @@ end)
 -- of the sub-realm he logs in on first.
 test("gamepad recruiting (1.5.9): a Forever character's choices follow him to another sub-realm of his family; 1.5.8's are found", function()
 	for _, initialPad in ipairs({ false, true }) do
-		local function On(sub) return { realmFrom = function() return sub end, surname = "Recruiter" } end
-		local C, ns = Session(initialPad, On("CAMWOWUS2Realm1PvE"))
+		local function On(id)
+			return {
+				realmFrom = function(gns) return assert(gns.FOREVER_REALMS_BY_ID[id]) end,
+				surname = "Recruiter",
+				setup = function(C)
+					C.units.player.guid = ("Player-%d-00000001"):format(id)
+					C.env.GetRealmID = function() return id end
+					C.env.GetNativeRealmID = function() return id end
+				end,
+			}
+		end
+		local C, ns = Session(initialPad, On(6796))
 		local R, L = ns.Recruit, ns.L
 		assert(ns.splitNames and ns.me == "Tester Recruiter-CAMWOWUS2Realm1PvE", "a Forever character: " .. tostring(ns.me))
 		RecruitClick(C, R, "recruit-whisper-toggle")
@@ -5036,7 +5046,7 @@ test("gamepad recruiting (1.5.9): a Forever character's choices follow him to an
 		local kept = { recruiting = "on", arrival = "queue", accept = "-", auto = "-", scan = "on", popups = "on",
 			ads = 5, channels = "rotate" }
 		SameShown(RecruitingShown(R, L), kept, "set on Realm1")
-		local C2, ns2 = NextSession(C, initialPad, "login", On("CAMWOWUS2Realm5PvE"))
+		local C2, ns2 = NextSession(C, initialPad, "login", On(6931))
 		eq(ns2.me, "Tester Recruiter-CAMWOWUS2Realm5PvE", "the same character on another sub-realm")
 		SameShown(RecruitingShown(ns2.Recruit, L), kept, "on Realm5 after a login")
 		NoErrors(C2, "another sub-realm")
@@ -5048,7 +5058,7 @@ test("gamepad recruiting (1.5.9): a Forever character's choices follow him to an
 		choices["Tester Recruiter"] = nil
 		choices["Tester Recruiter-CAMWOWUS2Realm1PvE"] = { guild = guild, enabled = true, queueOnly = true }
 		choices["Tester Recruiter-CAMWOWUS2Realm5PvE"] = { guild = guild, enabled = false }
-		local C3, ns3 = NextSession(C2, initialPad, "login", On("CAMWOWUS2Realm1PvE"))
+		local C3, ns3 = NextSession(C2, initialPad, "login", On(6796))
 		local shown = RecruitingShown(ns3.Recruit, L)
 		eq(shown.recruiting, "on", "1.5.8's choice of the sub-realm he logs in on is found")
 		eq(shown.arrival, "queue")
@@ -5056,7 +5066,7 @@ test("gamepad recruiting (1.5.9): a Forever character's choices follow him to an
 		assert(now["Tester Recruiter"], "moved under the name alone")
 		eq(now["Tester Recruiter-CAMWOWUS2Realm1PvE"], nil)
 		eq(now["Tester Recruiter-CAMWOWUS2Realm5PvE"], nil, "the older one goes")
-		local C4, ns4 = NextSession(C3, initialPad, "login", On("CAMWOWUS2Realm5PvE"))
+		local C4, ns4 = NextSession(C3, initialPad, "login", On(6931))
 		eq(ns4.Recruit.IsWhisperRecruiting(), true, "and it follows him back to Realm5")
 		NoErrors(C3, "1.5.8's choice"); NoErrors(C4, "1.5.8's choice on another sub-realm")
 	end
