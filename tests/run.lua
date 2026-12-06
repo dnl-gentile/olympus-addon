@@ -7577,6 +7577,8 @@ local function RelayWorld(me, guild, relayFile, secondRelay)
 end
 Harness.RelayWorld = RelayWorld -- (1.5.4: the Chat tab's link tests, tests/chat-item-links.lua)
 
+assert(loadfile(ROOT .. "tests/relay-origin-provenance.lua"))(ns, test, eq, { RelayWorld = RelayWorld, addon = ADDON_DIR })
+assert(loadfile(ROOT .. "tests/king-passive-relay.lua"))(ns, test, eq, { RelayWorld = RelayWorld, addon = ADDON_DIR })
 assert(loadfile(ROOT .. "tests/census-relay.lua"))(ns, test, eq, { RelayWorld = RelayWorld, addon = ADDON_DIR })
 -- 1.6.0: a guild named as a comparison with Olympus, with mixed versions (Core.lua's name rule).
 assert(loadfile(ROOT .. "tests/federation-names.lua"))(ns, test, eq, { RelayWorld = RelayWorld, addon = ADDON_DIR,
@@ -65125,7 +65127,7 @@ end)()
 	end)
 
 	test("1.4.0: the version, the TOC's files in order, the new message types in Comm.lua's list", function()
-		eq(ns.VERSION, "1.6.5") -- the release has one identity in both folders
+		eq(ns.VERSION, "1.6.6") -- the release has one identity in both folders
 		local toc = assert(ReadFile(ADDON_DIR .. "Olympus.toc"))
 		eq(toc:match("## Version:%s*(%S+)"), ns.VERSION)
 		eq(ns.Workshop.Newer("1.4.0", "1.3.3"), true, "the launch release is newer")
@@ -65580,8 +65582,8 @@ end)()
 		return n
 	end
 
-	test("1.6.5 release identity: the release agrees across all three TOCs and retains the archived localized letters", function()
-		eq(ns.VERSION, "1.6.5")
+	test("1.6.6 release identity: the release agrees across all three TOCs and retains the archived localized letters", function()
+		eq(ns.VERSION, "1.6.6")
 		for _, path in ipairs({ "Olympus/Olympus.toc", "Olympus_Arena/Olympus_Arena.toc" }) do
 			local toc = assert(ReadFile(ROOT .. path))
 			eq(toc:match("## Version:%s*(%S+)"), ns.VERSION, path)
@@ -65642,9 +65644,9 @@ end)()
 		end)
 	end)
 
-	test("1.6.4.1 and 1.6.5 version letters: quiet upgrades schedule no letter or retry timers and keep manual history", function()
-		-- Keep the archived maintenance patch explicit; the running candidate is checked separately too.
-		for _, release in ipairs({ "1.6.4.1", ns.VERSION }) do
+	test("Maintenance version letters: quiet upgrades schedule no letter or retry timers and keep manual history", function()
+		-- Keep archived maintenance releases explicit alongside the running candidate.
+		for _, release in ipairs({ "1.6.4.1", "1.6.5", ns.VERSION }) do
 			for _, pad in ipairs({ false, true }) do
 				for _, baseline in ipairs({ "1.6.3", "1.6.4" }) do
 					WithLetters(function(w)

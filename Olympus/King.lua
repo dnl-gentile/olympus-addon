@@ -1181,7 +1181,29 @@ King.LOCATION_EXPIRE = 45    -- a crown with no news this long is removed
 King.LOCATION_EXPIRE_RELAYED = 180
 function King.LocationExpire() return ns.splitNames == true and King.LOCATION_EXPIRE_RELAYED or King.LOCATION_EXPIRE end
 
-local kingAt                 -- where the King is, for everyone: { name, id, mapID, x, y, t }
+local kingAt                 -- authenticated location; action/consent readers use this alone
+local reportedKingAt        -- a guild reporter's location claim, for the map's presentation alone
+local hiddenCrowns = {}     -- at most 32 authenticated revocations this session, never SavedVariables
+local function CrownLease(from, id)
+	local full = ns.FullName(from)
+	-- The pinned character is one across its linked subrealms, as Core verifies it.
+	if ns.splitNames and ns.IsKingCharacter(full) then full = ns.ShortName(full) end
+	return full:lower() .. ":" .. tostring(id)
+end
+local function HiddenCrown(from, id)
+	return hiddenCrowns[CrownLease(from, id)] ~= nil
+end
+local function HideCrown(from, id)
+	local now, count, oldest, oldestAt = ns.Now(), 0, nil, math.huge
+	local lease = CrownLease(from, id)
+	for key, at in pairs(hiddenCrowns) do
+		count = count + 1
+		if at < oldestAt then oldest, oldestAt = key, at end
+	end
+	if not hiddenCrowns[lease] and count >= 32 and oldest then hiddenCrowns[oldest] = nil end
+	hiddenCrowns[lease] = now
+	if reportedKingAt and CrownLease(reportedKingAt.from, reportedKingAt.id) == CrownLease(from, id) then reportedKingAt = nil end
+end
 local locationId = NewId()
 local lastLocation = { t = -math.huge }
 local Pins = ns.Pins()
@@ -1274,7 +1296,10 @@ end
 
 local function CrownTip(self)
 	GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-	GameTooltip:AddLine(L.THRONE_LOCATION_PIN:format(kingAt and kingAt.name or "?"), 1, 0.82, 0)
+	local at = King.PresentationLocation()
+	local text = L.THRONE_LOCATION_PIN:format(at and at.name or "?")
+	if at and at.reported then text = text .. "\n" .. L.REPORTED_BY:format(ns.DisplayName(at.via), ns.Ago(at.t)) end
+	GameTooltip:AddLine(text, 1, 0.82, 0)
 	GameTooltip:Show()
 end
 local function Crown(size)
@@ -1308,10 +1333,11 @@ function King.RefreshCrown()
 	if not Pins then return end
 	local world = ns.WorldMapIcons(Pins, King) -- gp:worldmap-icons
 	if kingAt and ns.Now() - kingAt.t > King.LocationExpire() then kingAt = nil end
+	local at = King.PresentationLocation()
 	local WC = ns.WatchChat
-	local barred = not ns.SharedToolsHere() or (kingAt and not ns.SharedPeerAllowed(kingAt.from))
+	local barred = not ns.SharedToolsHere() or (at and not ns.SharedPeerAllowed(at.from))
 		or (WC and not WC.missing and WC.Barred and WC.Barred("locations"))
-	if not kingAt or barred then
+	if not at or barred then
 		if crowns and crownAt then
 			if world then Pins:RemoveWorldMapIcon(King, crowns.world) end
 			Pins:RemoveMinimapIcon(King, crowns.mini)
@@ -1321,16 +1347,16 @@ function King.RefreshCrown()
 		crownAt = nil
 		return
 	end
-	if crownAt and crownAt.mapID == kingAt.mapID and crownAt.x == kingAt.x and crownAt.y == kingAt.y and crownAt.world == world then return end
+	if crownAt and crownAt.mapID == at.mapID and crownAt.x == at.x and crownAt.y == at.y and crownAt.world == world then return end
 	crowns = crowns or { world = WorldCrown(), mini = Crown(16) }
 	-- Taken off before it is put back: the map library makes a new map pin on every add.
 	if crownAt then
 		if world then Pins:RemoveWorldMapIcon(King, crowns.world) end
 		Pins:RemoveMinimapIcon(King, crowns.mini)
 	end
-	crownAt = { mapID = kingAt.mapID, x = kingAt.x, y = kingAt.y, world = world }
-	if world then Pins:AddWorldMapIconMap(King, crowns.world, kingAt.mapID, kingAt.x, kingAt.y, SHOW_FLAG) end
-	Pins:AddMinimapIconMap(King, crowns.mini, kingAt.mapID, kingAt.x, kingAt.y, true, true) -- gp:minimap
+	crownAt = { mapID = at.mapID, x = at.x, y = at.y, world = world }
+	if world then Pins:AddWorldMapIconMap(King, crowns.world, at.mapID, at.x, at.y, SHOW_FLAG) end
+	Pins:AddMinimapIconMap(King, crowns.mini, at.mapID, at.x, at.y, true, true) -- gp:minimap
 end
 
 local function OnLocation(king, id, rest)
@@ -1338,26 +1364,72 @@ local function OnLocation(king, id, rest)
 	mapID, x, y = tonumber(mapID), tonumber(x), tonumber(y)
 	if not mapID or x > 1000 or y > 1000 then return end
 	kingAt = { from = ns.FullName(king), name = ns.KingName(king), id = id, mapID = mapID, x = x / 1000, y = y / 1000, t = ns.Now() }
+	reportedKingAt = nil
 	ns.SafeCall("king crown", King.RefreshCrown)
 	ns.Fire("KING_LOCATION_CHANGED", "show", kingAt.from, kingAt.id)
 	Changed()
 end
 
 -- Where the King is, while he shares it: { name, id, mapID, x, y, t } or nil.
-function King.Location()
-	if not ns.SharedToolsHere() or (kingAt and not ns.SharedPeerAllowed(kingAt.from)) then return nil end
-	if kingAt and ns.Now() - kingAt.t > King.LocationExpire() then return nil end
+local function AvailableLocation(at)
+	if not ns.SharedToolsHere() or (at and not ns.SharedPeerAllowed(at.from)) then return nil end
+	if at and at.reported and not ns.IsKingCharacter(at.from) then return nil end
+	if at and ns.Now() - at.t > King.LocationExpire() then return nil end
 	-- 1.1.6: a sanctioned player (WatchChat.Barred "locations") sees neither the King's crown nor
 	-- his arrow, and asks for no layer of his, while it lasts.
 	local WC = ns.WatchChat
-	if kingAt and WC and not WC.missing and WC.Barred and WC.Barred("locations") then return nil end
-	return kingAt
+	if at and WC and not WC.missing and WC.Barred and WC.Barred("locations") then return nil end
+	return at
+end
+function King.Location() return AvailableLocation(kingAt) end
+
+-- Only the map renderer and its tooltip opt into reported coordinates. PartyGuard,
+-- HopSightings, API position and layer requests keep the confirmed-only Location().
+function King.PresentationLocation()
+	return AvailableLocation(kingAt) or AvailableLocation(reportedKingAt)
+end
+
+local function TakeReportedPresence(sender, kind, id, guild, rest)
+	if not ns.IsKingCharacter(sender) or not ns.SharedToolsHere() then return end
+	-- As in the authenticated path, only P claims a shared-tool location in a
+	-- guild. o is passive presence whatever guild he currently plays in; Q can
+	-- only withdraw this same reported lease and supplies no new membership.
+	if kind == "P" and not ns.SharedPeerAllowed(sender, guild) then return end
+	if not id or id < 1 or id > 99999 then return end
+	if kind == "P" then
+		local map, x, y = rest:match("^(%d+)~(%d+)~(%d+)$")
+		map, x, y = tonumber(map), tonumber(x), tonumber(y)
+		if not map or map < 1 or map > 9999999 or x > 1000 or y > 1000
+			or AvailableLocation(kingAt) or HiddenCrown(sender, id) then return end
+		local _, via = ns.Relay.Hop()
+		reportedKingAt = { from = ns.FullName(sender), name = ns.KingName(sender), id = id,
+			mapID = map, x = x / 1000, y = y / 1000, t = ns.Now(), reported = true, via = via }
+	elseif kind == "Q" then
+		if not reportedKingAt or CrownLease(sender, id) ~= CrownLease(reportedKingAt.from, reportedKingAt.id) then return end
+		reportedKingAt = nil
+	elseif kind ~= "o" or rest ~= "" then return end
+	if kind ~= "Q" and ns.Hop and ns.Hop.HeardKing then ns.Hop.HeardKing(sender) end
+	if kind ~= "o" then
+		ns.SafeCall("reported king crown", King.RefreshCrown)
+		Changed()
+	end
+	ns.Fire("HOP_CHANGED")
 end
 
 function King.HandleCommand(dist, sender, text)
 	if dist ~= "CHANNEL" and dist ~= "GUILD" then return end
+	local hop = ns.Relay and ns.Relay.Hop and ns.Relay.Hop()
+	if hop == "O" then return end
 	local kind, id, guild, rest = text:match("^T1~(%a)~(%d+)~([^~]*)~?(.*)$")
 	if not kind then return end
+	if ns.Relay and ns.Relay.OriginVouched and not ns.Relay.OriginVouched(sender) then
+		-- Legacy reports may preserve passive presentation, never the authorization
+		-- path below (which can learn a realm and mutate persistent powers).
+		if dist == "CHANNEL" and hop == "G" and (kind == "P" or kind == "Q" or kind == "o") then
+			return TakeReportedPresence(sender, kind, tonumber(id), guild, rest)
+		end
+		return
+	end
 	if kind == "P" and not ns.SharedPeerAllowed(sender, guild) then return end
 	local guildOnly = dist == "GUILD"
 	local agendaKind = kind == "A" or kind == "D" or kind == "R" or kind == "X"
@@ -1406,6 +1478,7 @@ function King.HandleCommand(dist, sender, text)
 	elseif kind == "A" then OnAgenda(sender, id, rest, guild)
 	elseif kind == "P" then OnLocation(sender, id, rest)
 	elseif kind == "Q" then
+		HideCrown(sender, id)
 		-- Only whoever put the crown there takes it off.
 		if kingAt and (kingAt.from ~= ns.FullName(sender) or kingAt.id ~= id) then
 			-- The Q must not hide a newer crown, but its own old lease is still explicitly revoked.
@@ -1886,6 +1959,7 @@ function King.SetDevView(on)
 end
 function King.Reset()
 	summon, inspect, agenda, inspecting, kingAt, crownAt = nil, nil, nil, nil, nil, nil
+	reportedKingAt, hiddenCrowns = nil, {}
 	hands, handsOrder, handsAt, lastHandsSent, handsKing, handsSendPending = {}, {}, -math.huge, -math.huge, nil, false
 	wipe(myHands)
 	wipe(stewardHands); wipe(myStewardHands)

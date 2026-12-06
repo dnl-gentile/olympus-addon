@@ -65,6 +65,8 @@ function MW.Apply(w, c)
 		SetSharing = function(on)
 			cns.db.shareLocation = on and true or false
 			c.sharingSet[#c.sharingSet + 1] = on and true or false
+			-- Layers.SetSharing fires this for every choice, even true followed by true.
+			cns.Fire("LAYER_SHARING_CHANGED", on and true or false)
 		end,
 		Mine = function() return c.layer end,
 		ForMap = function(mapID) return c.zoneLayers[mapID] or {} end,

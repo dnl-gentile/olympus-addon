@@ -333,6 +333,22 @@ end
 -- Reports to the keepers (an outbox while none takes them)
 ---------------------------------------------------------------------------
 
+-- Local completions can arrive out of order. Track ancestry only while an attempt is still
+-- referenced by the outbox or a queued callback, never in SavedVariables. Pending and successful
+-- attempts spend one try; a failed ancestor must not spend a newer attempt's budget either.
+local attemptState = setmetatable({}, { __mode = "k" })
+local function AttemptCount(attempt)
+	local n = 0
+	while attempt do
+		local state = attemptState[attempt]
+		if not state then return n + (tonumber(attempt.n) or 0) end
+		if not state.failed then n = n + 1 end
+		if state.reset then break end
+		attempt = state.previous
+	end
+	return n
+end
+
 -- (Review of the 1.5.9 release: one per text and character. The same pair seen by an inviter's alt as a
 -- witness and by the inviter himself is one text, each its own report.)
 local function Queue(text)
@@ -380,14 +396,34 @@ function RR.Flush()
 			for _, k in ipairs(keepers) do
 				local s = o.to[k.key]
 				local tries = type(s) == "table" and tonumber(s.n) or 0
-				if not k.serving and tries > 0 and tries < RR.RESEND_TRIES and s.l ~= login then tries = 0 end
+				local reset = not k.serving and tries > 0 and tries < RR.RESEND_TRIES and s.l ~= login
+				if reset then tries = 0 end
 				local limit = k.serving and RR.RESEND_TRIES or 1
 				if tries < limit and (not s or now - (tonumber(s.w) or 0) >= RR.RESEND_GAP) then
 					if not Room() then return sent end
-					o.to[k.key] = { n = tries + 1, w = now, l = login }
-					if ns.Comm.Whisper(k.name, o.text, nil, false, false, nil, { owner = RR }) then
-						sent, stats.sent = sent + 1, stats.sent + 1
+					local attempt = { n = tries + 1, w = now, l = login }
+					local state = { previous = s, reset = reset }
+					attemptState[attempt] = state
+					o.to[k.key] = attempt
+					-- Admission, cancellation or a failed local send spends no attempt. A late
+					-- completion must not undo a newer try or a keeper's refusal; enqueue/send
+					-- success still leaves the report pending until the keeper's actual receipt.
+					local function Done(ok)
+						if ok then return end
+						state.failed = true
+						local current = o.to[k.key]
+						local tracked = current and attemptState[current]
+						if not tracked then return end -- A keeper's refusal (or receipt) wins.
+						while tracked and tracked.failed do
+							current = tracked.previous
+							tracked = current and attemptState[current]
+						end
+						if tracked then current.n = AttemptCount(current) end
+						o.to[k.key] = current
 					end
+					if ns.Comm.Whisper(k.name, o.text, nil, false, false, Done, { owner = RR }) then
+						sent, stats.sent = sent + 1, stats.sent + 1
+					else Done(false) end
 				end
 			end
 		end

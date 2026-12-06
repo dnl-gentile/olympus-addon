@@ -7,6 +7,14 @@ local L = ns.L
 local Data = {}
 ns.Data = Data
 
+-- A legacy guild forward may name its source for display, but only its native
+-- witness counts toward independent corroboration when that origin is not vouched.
+local function WitnessSender(sender)
+	local R = ns.Relay
+	if type(R) == "table" and type(R.WitnessOrigin) == "function" then return R.WitnessOrigin(sender) end
+	return sender
+end
+
 Data.FRESH = 15 * 60           -- older: shown grey, its online players and zones leave the totals
 Data.KEEP = 7 * 24 * 60 * 60   -- older than this is forgotten (the guild still listed, grey, until then)
 Data.TOTAL_KEEP = 24 * 60 * 60 -- a guild's size counts in the army's total this long after its last report
@@ -639,7 +647,8 @@ local function Take(r, sender, h)
 		vote = { t = now, sig = Signature(r, ranks), ranks = ranks, n = tonumber(r.total) }
 		r.vouch = votes
 	end
-	votes[who] = vote
+	local witness = WitnessSender(sender)
+	if witness then votes[ns.FullName(witness)] = vote end
 	local top, _, tops = Majority(votes, now)
 	-- Against the picture most senders give while that picture is fresh: the vote counts, the
 	-- row everyone sees (and the King's guild's leader with it) stays the majority's.
@@ -1145,6 +1154,7 @@ end
 local function TrustedCensusOrigin(name) return LedgerRelay(name) or AuthorIdentity(name) end
 local function GlobalTrusted(name)
 	if not TrustedCensusOrigin(name) then return false end
+	if RelayAsk("OriginVouched", name) == false then return false end
 	if name == ns.me then return true end
 	if Hop() == "O" then return false end
 	return OwnWord(name) or RelayAsk("HopTrusted") ~= false
@@ -1265,13 +1275,37 @@ end
 -- A member's row heard: kept as his witness; when two people's rows of the guild agree, the newer of
 -- the agreeing pair is taken (true when the shown row changed). Older witnesses and the excess go.
 local function TakeWitness(row, sender, now)
+	local guildCopy = Hop() == "G" and RelayAsk("OriginVouched", sender) == false
+	local provisional = Hop() == "O"
+	sender = WitnessSender(sender)
 	local who = PersonKey(sender)
 	if not who then return false end
 	local all, key = Witnesses(), row.name:lower()
 	local list = type(all[key]) == "table" and all[key] or {}
 	all[key] = list
+	-- RO already admits a scoped snapshot observer, not an authority. Its RG
+	-- copy is the same observation, not the forwarding guildmate's second vote.
+	-- Compare every row field exactly; approximate agreement cannot prove a copy.
+	local function SameObservation(e)
+		return type(e) == "table" and type(e.name) == "string" and e.name:lower() == key
+			and e.total == row.total and e.online == row.online
+			and e.avg10 == row.avg10 and e.observed == row.observed
+			and now - (tonumber(e.heard) or 0) <= Data.WITNESS_KEEP
+	end
+	if guildCopy then
+		for _, e in pairs(list) do
+			if SameObservation(e) and e.ro then return false, false end
+		end
+	elseif provisional then
+		for person, e in pairs(list) do
+			if SameObservation(e) and e.guildCopy then list[person] = nil end
+		end
+	end
+	local old = list[who]
+	local observedRO = provisional or (SameObservation(old) and old.ro)
 	list[who] = { name = row.name, total = row.total, online = row.online, avg10 = row.avg10,
-		observed = row.observed, heard = now, by = ns.FullName(sender) }
+		observed = row.observed, heard = now, by = ns.FullName(sender),
+		ro = observedRO or nil, guildCopy = (guildCopy and not observedRO) or nil }
 	local entries = {}
 	for person, e in pairs(list) do
 		if type(e) ~= "table" or now - (tonumber(e.heard) or 0) > Data.WITNESS_KEEP or now - (tonumber(e.observed) or 0) > Data.KEEP then
@@ -1819,12 +1853,15 @@ local function GroupStore(which)
 	return db[name]
 end
 local function GroupKey(faction, group) return faction .. "|" .. group end
-local function GroupField(group)
+local function GroupField(group, historical)
 	if type(group) ~= "string" or group == "" or #group > 160 or group:find("[|;~,%c]") then return nil end
 	-- Old clients retained sub-realms as separate origins. Canonicalize on ingress, before
 	-- voting or comparing with ours; mixed rulesets can never name one census origin.
 	local family, other
 	for realm in group:gmatch("[^+]+") do
+		-- Older clients used "?" while their realm was loading. It names no
+		-- population. Keep an existing observation for the history view only.
+		if realm == "?" then return historical and group or nil end
 		local f = ScopedRealm(realm)
 		if f then
 			if family and family ~= f then return nil end
@@ -1902,8 +1939,8 @@ end
 
 -- A row as it is kept and sent, checked: { group, faction, characters, people, guilds, observed }.
 -- lasting (1.5.9): a trusted look (Lasting), taken however old it is.
-local function GroupRow(group, faction, characters, people, guilds, observed, lasting)
-	group = GroupField(group)
+local function GroupRow(group, faction, characters, people, guilds, observed, lasting, historical)
+	group = GroupField(group, historical)
 	if faction ~= "Alliance" and faction ~= "Horde" then return nil end
 	characters = GlobalNumber(characters, 1, Data.MAX_GUILDS * ns.Codec.GUILD_CAP)
 	people = characters and GlobalNumber(people, 0, characters)
@@ -1915,8 +1952,8 @@ local function GroupRow(group, faction, characters, people, guilds, observed, la
 	return { group = group, faction = faction, characters = characters, people = people, guilds = guilds, observed = observed }
 end
 -- Whether a group's numbers belong on this client's page: never the beta's on a launch realm.
-local function Listed(group)
-	return not Data.IsBetaGroup(group) or Data.IsBetaGroup(ns.group)
+local function Listed(group, historical)
+	return GroupField(group, historical) ~= nil and (not Data.IsBetaGroup(group) or Data.IsBetaGroup(ns.group))
 end
 
 -- (1.5.9, the review of the census lane) A row that counts GROUP_COUNT alone (a witnessed row, a
@@ -1944,7 +1981,7 @@ local function PruneGroups(now)
 		local per = {}
 		for key, e in pairs(store) do
 			local row = type(e) == "table" and GroupRow(e.group, e.faction, e.characters, e.people, e.guilds, e.observed,
-				which == "counted" and Lasting(e))
+				which == "counted" and Lasting(e), true)
 			if not row then
 				store[key] = nil
 			else
@@ -2027,6 +2064,7 @@ end
 function Data.ApplyGroupSnapshot(s, now)
 	if not (ns.Comm and ns.Comm.loginAt) then return end
 	local group = GroupField(ns.group)
+	if not group then return end
 	local held
 	-- (1.5.9) GROUP_KEEP still bounds our own origin's saved view (a lasting row past it stays kept for
 	-- when this account is elsewhere): here the guild reports count it live.
@@ -2160,7 +2198,7 @@ local function TakeGroup(row, sender, trusted, now, src)
 		if counted and heldGuilds * 2 < row.guilds and now - row.observed <= Data.GROUP_COUNT then held = nil end -- (Keep's age check)
 		return Keep(row, src, 1), how
 	end
-	local who = PersonKey(sender)
+	local who = PersonKey(WitnessSender(sender))
 	if not who then return false end
 	local list = groupWitness[key] or {}
 	groupWitness[key] = list
@@ -2351,13 +2389,17 @@ function Data.Groups(s, now)
 	local function Add(e, counted, ours)
 		-- A saved plain Forever realm or compound alias describes the same ruleset as the
 		-- canonical group. Keep just the newest row for that population.
-		local groupName = GroupField(e.group)
+		local groupName = GroupField(e.group, true)
 		if not groupName then return end
+		local missingOrigin = not GroupField(groupName)
+		if missingOrigin then counted, ours = false, false end
+		local unscoped = missingOrigin or e.unscoped
 		local key = GroupKey(e.faction, groupName)
 		if seen[key] then return end
 		seen[key] = true
-		local kind, region = Data.GroupInfo(groupName)
-		local forever = ScopedRealm(groupName) ~= nil
+		local kind, region
+		if not missingOrigin then kind, region = Data.GroupInfo(groupName) end
+		local forever = not missingOrigin and ScopedRealm(groupName) ~= nil
 		-- A Forever family can contain homes in several regions. Its relay's or
 		-- first known realm's region does not locate the aggregate's population.
 		if forever then region = nil end
@@ -2365,7 +2407,7 @@ function Data.Groups(s, now)
 			observed = e.observed, src = e.src, w = e.w, kind = kind, region = region, counted = counted, ours = ours,
 			canonicalGroup = groupName, product = forever and "forever" or nil,
 			era = Data.IsBetaGroup(groupName) and "beta" or (forever and "launch" or nil),
-			unscoped = e.unscoped, validation = e.unscoped and "origin-unknown" or (e.src == "heard" and "reported" or "accepted"),
+			unscoped = unscoped, validation = unscoped and "origin-unknown" or (e.src == "heard" and "reported" or "accepted"),
 			fresh = now - e.observed <= Data.FRESH }
 		out.rows[#out.rows + 1] = row
 		if not counted then return end
@@ -2398,8 +2440,8 @@ function Data.Groups(s, now)
 	local kept = {}
 	for _, e in pairs(GroupStore()) do
 		-- (1.5.9) Another origin's lasting row however old (Lasting); our own origin's saved row GROUP_KEEP.
-		if type(e) == "table" and e.faction == side and Listed(e.group)
-			and GroupRow(e.group, e.faction, e.characters, e.people, e.guilds, e.observed, Lasting(e) and GroupField(e.group) ~= group) then
+		if type(e) == "table" and e.faction == side and Listed(e.group, true)
+			and GroupRow(e.group, e.faction, e.characters, e.people, e.guilds, e.observed, Lasting(e) and GroupField(e.group) ~= group, true) then
 			kept[#kept + 1] = e
 		end
 	end
@@ -2418,7 +2460,7 @@ function Data.Groups(s, now)
 	end
 	local heard = {}
 	for _, e in pairs(GroupStore("heard")) do
-		if type(e) == "table" and e.faction == side and GroupRow(e.group, e.faction, e.characters, e.people, e.guilds, e.observed) and Listed(e.group) then heard[#heard + 1] = e end
+		if type(e) == "table" and e.faction == side and GroupRow(e.group, e.faction, e.characters, e.people, e.guilds, e.observed, false, true) and Listed(e.group, true) then heard[#heard + 1] = e end
 	end
 	table.sort(heard, GroupLater)
 	for _, e in ipairs(heard) do Add(e, false, false) end
@@ -2445,7 +2487,7 @@ end
 local function PruneDetails(now)
 	local store, origins = DetailStore(), {}
 	for key, entry in pairs(store) do
-		if type(entry) ~= "table" or type(entry.rows) ~= "table" or not GroupField(entry.group)
+		if type(entry) ~= "table" or type(entry.rows) ~= "table" or not GroupField(entry.group, true)
 			or (entry.faction ~= "Alliance" and entry.faction ~= "Horde") or now - (tonumber(entry.observed) or 0) > Data.KEEP then
 			store[key] = nil
 		else origins[#origins + 1] = { key = key, observed = entry.observed } end
@@ -2531,7 +2573,7 @@ function Data.ReceiveGroupDetails(sender, text)
 	local trusted = GlobalTrusted(sender)
 	local label = trusted and AuthorIdentity(sender) and "author" or "relay"
 	if ScopedGroup(group) and label ~= "author" then return true end
-	local who = PersonKey(sender)
+	local who = PersonKey(WitnessSender(sender))
 	if not who or who == PersonKey(ns.me) then return true end
 	local key, store = GroupKey(faction, group), DetailStore()
 	local old = store[key]
@@ -2597,7 +2639,8 @@ function Data.ReceiveGroupDetails(sender, text)
 	return true
 end
 function Data.GroupGuilds(group, faction)
-	group = GroupField(group)
+	group = GroupField(group, true)
+	local identified = GroupField(group) ~= nil
 	local e = group and DetailStore()[GroupKey(faction or OurFaction(), group)]
 	if e and e.unscoped then return {} end
 	local out, now = {}, ns.Now()
@@ -2606,7 +2649,7 @@ function Data.GroupGuilds(group, faction)
 			out[#out + 1] = { name = r.name, characters = r.total, online = r.online, avg10 = r.avg10,
 				observed = r.observed, source = r.source or e.source, witnesses = r.witnesses,
 				fresh = now - r.observed <= Data.FRESH,
-				counted = (r.source or e.source) ~= "heard" and now - r.observed <= Data.TOTAL_KEEP }
+				counted = identified and (r.source or e.source) ~= "heard" and now - r.observed <= Data.TOTAL_KEEP }
 		end
 	end
 	table.sort(out, function(a, b) if a.characters ~= b.characters then return a.characters > b.characters end return a.name < b.name end)
@@ -2979,6 +3022,7 @@ function Data.ReceivePortable(sender, text)
 	local look = ParseLook(text)
 	if not look then return Refused("cx", "look", sender) end
 	local direct = ns.FullName(sender):lower() == ns.FullName(look.observer):lower() and ObserverOfFamily(look)
+		and RelayAsk("OriginVouched", sender) ~= false
 	local trusted, how = direct and GlobalTrusted(sender), direct and "direct" or "unproven"
 	if not direct and AuthorLook(sender, look) then direct, trusted, how = true, true, "author" end
 	-- (1.5.9) Past GROUP_KEEP only a trusted look of a Forever family is taken (it lasts), and never in a

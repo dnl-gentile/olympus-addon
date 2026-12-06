@@ -40,6 +40,10 @@ local MAX_HURT = 20      -- banned or muted names kept per channel to let back i
 local LOCKED_RETRY = { 60, 120, 300, 600 } -- a channel locked against us is tried again after these, then every 10 min
 local HOLD_MAX = 600     -- 1.4.0: a message held this long without going out (a lockdown) is dropped (DropStale)
 
+-- A native TargetOffline reply is briefly useful to other queued gamepad whispers.
+-- The client prints its own line for each such call and gamepad parks chat filters.
+local offlineUntil = {}
+local OFFLINE_BACKOFF = 2
 local peers = {}
 -- Two priorities, each with single messages and whole transfers. Intrusive lists keep
 -- the pump, keyed replacement and removal O(1); capacity still counts unsent messages.
@@ -304,15 +308,15 @@ local function Detach(job)
 end
 
 -- Always detach before notifying: callbacks may cancel or enqueue other jobs.
-local function Done(job, sent, why)
+local function Done(job, sent, why, ...)
 	local done = job.done
 	job.done = nil
-	if done then ns.SafeCall("send done", done, sent, why) end
+	if done then ns.SafeCall("send done", done, sent, why, ...) end
 end
-local function Finish(job, sent, why)
+local function Finish(job, sent, why, ...)
 	if job.finished then return end
 	Detach(job)
-	Done(job, sent, why)
+	Done(job, sent, why, ...)
 end
 local function Earlier(a, b)
 	if not a then return b end
@@ -1025,6 +1029,7 @@ SyncGuild = function(scopeChanged)
 	local guild = GetGuildInfo("player")
 	if guild == peerGuild and not scopeChanged then return end
 	peerGuild = guild
+	wipe(offlineUntil)
 	guildSession = guildSession + 1
 	guildAsm, outsiderAsm, whisperAsm = Codec.NewAssembler(), Codec.NewAssembler(), Codec.NewAssembler()
 	if scopeChanged then asm = Codec.NewAssembler() end
@@ -1103,6 +1108,13 @@ local function Valid(job, now)
 	if QuietHolds(job.parts[job.i]) then return false, "quiet" end
 	return true
 end
+local function MarkOffline(key, now)
+	local count = 0
+	for name, untilAt in pairs(offlineUntil) do
+		if untilAt <= now then offlineUntil[name] = nil else count = count + 1 end
+	end
+	if count < MAX_QUEUE then offlineUntil[key] = now + OFFLINE_BACKOFF end
+end
 local function SendJob(job, now)
 	local valid, why = Valid(job, now)
 	if job.finished then return false end
@@ -1112,7 +1124,21 @@ local function SendJob(job, now)
 		job.started, job.channel = now, joinedName
 		active, batchSlot = job, 2 -- this send is the first fragment slot
 	end
+	local target, gamepad
+	if job.dist == "WHISPER" then
+		gamepad = ns.GamepadUI()
+		if gamepad or next(offlineUntil) then target = ns.TellName(job.target):lower() end
+		if gamepad and (offlineUntil[target] or 0) > now then
+			-- Preserve the recipient-offline result; the last argument distinguishes a local refusal.
+			Finish(job, false, 12, false)
+			return false
+		end
+	end
 	local sent, why = SendNow(job.dist, job.parts[job.i], job.logged, job.target)
+	if target then
+		if sent then offlineUntil[target] = nil
+		elseif gamepad and why == 12 then MarkOffline(target, now) end
+	end
 	if not sent then
 		-- (1.4.0: "not now" keeps the job in its place, RETRY_MAX tries for a throttle or an error.)
 		if RETRYABLE[why] then
@@ -1530,6 +1556,7 @@ local toldLocked = false -- ...and about a channel locked against us
 local healAt = {}        -- healing call -> when it was last made (HEAL_GAP)
 local healPending, rolePending = false, false
 local healRefused = false -- the game refused one of these calls to addons: no more this session
+local joinRefused = false -- a native refusal also ends automatic channel joins for this session
 local joinTries = 0      -- JoinChannelByName calls: one failed join counts once, however many notices say so
 
 local function GuardFor(name)
@@ -1818,6 +1845,11 @@ end
 -- the first refusal ends healing for the session: never a string of "blocked" warnings.
 function Comm.OnActionRefused(addon, func)
 	if addon ~= ADDON or type(func) ~= "string" then return end
+	if func == "JoinChannelByName" or func == "JoinChannelByName()" then
+		if not joinRefused then ns.Log("channel joins off for this session: the game refused %s", func) end
+		joinRefused = true
+		return
+	end
 	if func:find("SetChannelPassword", 1, true) or func:find("ChannelUn", 1, true) or func:find("ChannelModerate", 1, true) then
 		healRefused = true
 		ns.Log("channel healing off for this session: the game refused %s", func)
@@ -1834,6 +1866,7 @@ function Comm.GuardStats()
 		moderation = g.moderation, announce = g.announce, seen = g.seen, watched = g.watched == true,
 		banned = Size(g.banned), muted = Size(g.muted), password = g.password ~= nil,
 		locked = g.locked and { why = g.locked.why, tries = g.locked.tries, nextIn = math.max(0, (g.locked.nextAt or now) - now) },
+		joinRefused = joinRefused,
 	}
 end
 
@@ -1873,6 +1906,7 @@ function Comm.JoinChannel()
 	-- Locked against us (a password or a ban): not before the next try is due (Locked).
 	local lock = guard.name == name and guard.locked
 	if lock and ns.Now() < (lock.nextAt or 0) then return end
+	if joinRefused then return end
 	joinTries = joinTries + 1
 	ns.Log("joining channel %s%s", name, password and " (sealed)" or "")
 	watch = nil -- time off this channel says nothing about what we hear on it (election guard)
@@ -2514,7 +2548,7 @@ function Comm.Outsider(sender, text)
 end
 function Comm.ResetOutsider() outsiderAsm = Codec.NewAssembler() end -- (tests)
 
-local function OnAddonMessage(prefix, text, dist, sender, target, zoneChannelID, localID, channelName)
+local function OnAddonMessage(fromWire, prefix, text, dist, sender, target, zoneChannelID, localID, channelName)
 	local admittedSender = injectedSender
 	injectedSender = nil -- one Inject invocation only, never a reentrant native packet
 	-- (1.5.5) A value the client keeps secret (a chat lockdown) is never compared or read: the prefix
@@ -2524,6 +2558,9 @@ local function OnAddonMessage(prefix, text, dist, sender, target, zoneChannelID,
 	if ns.Secret("addon message", text, dist, sender, target, localID, channelName) then return end
 	if type(sender) ~= "string" or sender == "" or type(text) ~= "string" then return end
 	SyncGuild()
+	if fromWire and dist == "WHISPER" and next(offlineUntil) then
+		offlineUntil[ns.TellName(sender):lower()] = nil
+	end
 	-- Nothing another player sends reaches a screen, a tooltip, the map, a popup or a copy box
 	-- with an escape code in it (0.9.2): every message but a chat line loses its "|" and its
 	-- control bytes here, before the pieces are put together or any handler reads it (a census
@@ -2717,7 +2754,16 @@ local function OnAddonMessage(prefix, text, dist, sender, target, zoneChannelID,
 		return
 	end
 	if dist == "CHANNEL" then
-		local full = Codec.Feed(asm, sender, text, now)
+		-- Bind legacy inner chunks to their native witness when the envelope does
+		-- not vouch for its claimed origin. An authenticated final piece cannot
+		-- finish a privileged word begun by an unsigned guildmate (or vice versa).
+		local assemblySender = sender
+		local relay = ns.Relay
+		if relay and relay.OriginVouched and not relay.OriginVouched(sender) then
+			local witness = relay.WitnessOrigin and relay.WitnessOrigin(sender)
+			assemblySender = sender .. "\031" .. (witness or "?")
+		end
+		local full = Codec.Feed(asm, assemblySender, text, now)
 		if not full then return end
 		local fullHandler = handlers[full:sub(1, 2)]
 		if fullHandler and full:sub(3, 3) == "~" then
@@ -2806,14 +2852,14 @@ ns.On("LOGIN", function()
 	C_ChatInfo.RegisterAddonMessagePrefix(ns.PREFIX)
 	-- No key yet? Ask our guild once (officers who have it answer).
 	ns.After(20, "key request", Comm.RequestKey)
-	ns.RegisterEvent("CHAT_MSG_ADDON", OnAddonMessage)
+	ns.RegisterEvent("CHAT_MSG_ADDON", function(...) return OnAddonMessage(true, ...) end)
 	-- 1.4.3: a message the relay carried, taken as if it had come on the channel from its origin
 	-- (Relay.lua); logged as its origin sent it.
 	function Comm.Inject(dist, sender, text, logged)
 		local was, previous = deliveredLogged, injectedSender
 		deliveredLogged = logged == true
 		injectedSender = dispatchSender
-		local ok, err = pcall(OnAddonMessage, ns.PREFIX, text, dist, sender)
+		local ok, err = pcall(OnAddonMessage, false, ns.PREFIX, text, dist, sender)
 		deliveredLogged, injectedSender = was, previous
 		if not ok and ns.CaptureError then pcall(ns.CaptureError, "relay inject", err) end
 		return ok
@@ -2821,7 +2867,7 @@ ns.On("LOGIN", function()
 	-- Chat lines come through the logged API (the server keeps them, so they can be reported).
 	ns.RegisterEvent("CHAT_MSG_ADDON_LOGGED", function(...)
 		deliveredLogged = true
-		local ok, err = pcall(OnAddonMessage, ...)
+		local ok, err = pcall(OnAddonMessage, true, ...)
 		deliveredLogged = false
 		if not ok then error(err, 0) end
 	end)

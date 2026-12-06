@@ -1005,6 +1005,43 @@ local function Terms(opts)
 	return o
 end
 
+-- Only a search that changed an unset/off preference owns its temporary on.
+-- Consume our setter's synchronous notification once. A later choice (even on again)
+-- belongs to the player; normal stop and the next login must then leave it alone.
+local searchSharingChange
+ns.On("LAYER_SHARING_CHANGED", function(on)
+	if searchSharingChange ~= nil and on == searchSharingChange then
+		searchSharingChange = nil
+		return
+	end
+	local m = ns.db and ns.db.arenaMatch
+	if type(m) == "table" then m.searchSharingWas = nil end
+	if on == false and search and not ns.Layers.Sharing() then StopSearch("location") end
+end)
+local function RestoreSearchSharing(stopping)
+	local db = ns.db
+	local m = db and db.arenaMatch
+	local was = type(m) == "table" and m.searchSharingWas
+	if was ~= "unset" and was ~= "off" then return end
+	if db.shareLocation == true then
+		if stopping then
+			searchSharingChange = false
+			ns.Layers.SetSharing(false)
+			searchSharingChange = nil
+		end
+		if m.searchSharingWas == was then
+			if was == "off" then db.shareLocation = false else db.shareLocation = nil end
+		end
+	end
+	m.searchSharingWas = nil
+end
+local function RecoverSearchSharing()
+	if not search then RestoreSearchSharing(false) end
+end
+ns.On("INIT", RecoverSearchSharing)
+-- On an unresolved Forever realm INIT may wait beyond LOGIN.
+ns.On("LOGIN", RecoverSearchSharing)
+
 function ArenaMatch.Start(opts)
 	opts = type(opts) == "table" and opts or {}
 	local o = Terms(opts)
@@ -1028,9 +1065,11 @@ function ArenaMatch.Start(opts)
 	local now = Now()
 	search = { opts = o, started = now, untilT = now + ArenaMatch.SEARCH_TIME, asks = {}, offers = {}, count = 0, tried = {}, requests = 0,
 		cont = cont, wx = wx, wy = wy, lvl = Level(), grp = Grp(), king = KingAccount() or nil }
-	if not ns.Layers.Sharing() and o.share then
-		search.shared = { was = ns.db.shareLocation }
+	if o.share and ns.db.shareLocation ~= true and not ns.Layers.Sharing() then
+		DB().searchSharingWas = ns.db.shareLocation == false and "off" or "unset"
+		searchSharingChange = true
 		ns.Layers.SetSharing(true)
+		searchSharingChange = nil
 	end
 	searches[#searches + 1] = now
 	DB().seen = true
@@ -1052,13 +1091,10 @@ StopSearch = function(why)
 	local s = search
 	if not s then return end
 	search = nil
+	RestoreSearchSharing(true)
 	local ui = Arena.ui
 	if type(ui) == "table" and type(ui.FindSearchEnded) == "function" then ui.FindSearchEnded(s, why == "matched") end
 	if s.current and why ~= "matched" then SendTo(s.current.name, "C~" .. s.current.mid .. "~c") end
-	if s.shared then
-		ns.Layers.SetSharing(false)
-		if ns.db then ns.db.shareLocation = s.shared.was end
-	end
 	if TOLD_END[why] then ns.Print(why == "instance" and L.MATCH_SEARCH_ENDED_INSTANCE or L.MATCH_SEARCH_ENDED) end
 	Log("search over: %s", tostring(why))
 	Involvement()

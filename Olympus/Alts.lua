@@ -529,7 +529,9 @@ local function ChurchGroup(role, names)
 	local r = C.Role(role == "A" and names[1] or ns.me)
 	return r == "A" or r == "M"
 end
-local function TellKeepers(wire, at, now)
+local function Visible() return not ns.QuietPresence() end
+local automaticClaim = { guard = Visible }
+local function TellKeepers(wire, at, now, options, receipt)
 	local C = ns.Church
 	if type(C) ~= "table" or type(C.KeepersOnline) ~= "function" then return 0 end
 	local n, me = 0, Key(ns.me)
@@ -538,8 +540,14 @@ local function TellKeepers(wire, at, now)
 		local kk = type(name) == "string" and Key(name) or nil
 		local told = kk and toldKeepers[kk]
 		if kk and kk ~= me and (not told or told.at ~= at or now - told.t >= Alts.EVERY) then
-			toldKeepers[kk] = { at = at, t = now }
-			if ns.Comm.Whisper(name, wire, "alts " .. kk, false, false) ~= false then n = n + 1 end
+			local entry = { at = at, t = now }
+			toldKeepers[kk] = entry
+			local done = receipt and receipt()
+			local function Finished(sent)
+				if not sent and toldKeepers[kk] == entry then toldKeepers[kk] = told end
+				if done then done(sent) end
+			end
+			if ns.Comm.Whisper(name, wire, "alts " .. kk, false, false, Finished, options) ~= false then n = n + 1 end
 		end
 	end
 	stats.keepers = stats.keepers + n
@@ -554,8 +562,9 @@ end
 -- later recruits to that main until his next claim. (The review of 1.6.0) From a character whose claims
 -- took those routes alone (Account's church): every "-" went to its guild and the keepers, whoever said it,
 -- where the privacy table names those routes for an Apostle's or Missionary's group only.
-function Alts.Send(force)
+function Alts.Send(force, manual)
 	local changed = GuildChanged()
+	if not manual and not Visible() then return false end
 	if not ns.me or not ns.IsMember() then return false end
 	force = force or changed
 	local a = Account()
@@ -566,17 +575,45 @@ function Alts.Send(force)
 	local wire = Wire(at, role, GetGuildInfo("player"), names)
 	local church = Family() ~= nil and (role == "-" and a.church[key] == true or role ~= "-" and ChurchGroup(role, names))
 	if church and role ~= "-" then a.church[key] = true end
-	if church then TellKeepers(wire, at, ns.Now()) end
+	local options
+	if not manual then options = automaticClaim end
+	-- An automatic one-time unlink must survive a privacy switch between its
+	-- channel, guild and keeper sends. Retire it only once all those sends finish.
+	local receipt, finish
+	if options and role == "-" then
+		local pending, complete = 1, true
+		local previous, routed = a.told[key], a.church[key]
+		options = { guard = function()
+			if Visible() then return true end
+			-- Our own relay can accept this locally before a physical reporter
+			-- copy is checked. Keep that same unlink due after privacy ends.
+			complete = false
+			if a.at == at and a.told[key] == at then a.told[key], a.church[key] = previous, routed end
+			return false
+		end }
+		finish = function(sent)
+			complete = complete and sent
+			pending = pending - 1
+			if pending == 0 and complete and a.at == at then
+				a.told[key], a.church[key] = at, nil
+			end
+		end
+		receipt = function() pending = pending + 1 return finish end
+	end
+	if church then TellKeepers(wire, at, ns.Now(), options, receipt) end
 	if not force and ns.Now() - lastSent < Alts.EVERY then return false end
 	lastSent = ns.Now()
-	a.told[key] = at
-	if role == "-" then a.church[key] = nil end -- (said: the next claim on those routes marks it again)
+	if not receipt then
+		a.told[key] = at
+		if role == "-" then a.church[key] = nil end
+	end
 	stats.sent = stats.sent + 1
-	ns.Comm.Send("CHANNEL", wire, "alts")
+	ns.Comm.Send("CHANNEL", wire, "alts", nil, nil, receipt and receipt(), options)
 	if church and IsInGuild() then
 		stats.guild = stats.guild + 1
-		ns.Comm.Send("GUILD", wire, "alts guild")
+		ns.Comm.Send("GUILD", wire, "alts guild", nil, nil, receipt and receipt(), options)
 	end
+	if finish then finish(true) end
 	return true
 end
 
@@ -752,7 +789,7 @@ function Alts.Confirm(yes)
 	end
 	Changed()
 	ns.Print(L.ALT_LINKED:format(ns.DisplayName(ns.me), ns.DisplayName(offer.main)))
-	Alts.Send(true)
+	Alts.Send(true, true)
 	return true
 end
 
@@ -789,7 +826,7 @@ function Alts.Remove(input)
 	end
 	Changed()
 	ns.Print(L.ALT_REMOVED:format(ns.DisplayName(link.name), ns.DisplayName(link.main)))
-	Alts.Send(true)
+	Alts.Send(true, true)
 	return true
 end
 

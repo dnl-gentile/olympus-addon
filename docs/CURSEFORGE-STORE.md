@@ -29,9 +29,9 @@ master and the officers of the Horde guild named exactly "Olympus", if there is 
 
 ## Recent versions
 
+- **1.6.6**: Reliability update: recover two additional observed PvE shards and invalidate contradictory native realm identities without granting beta roles. Bootstrap existing census-only provisional relays from eligible native peers while keeping quiet presence silent. Restore Prat chat marks, stop repeat channel joins after native refusal, and preserve recruitment-ranking retries after local send failures. No new feature proposals or version letter.
 - **1.6.5**: Release candidate: automatic tithe reminders are paused while manual payment and accounting remain available. The Olympus Chat tab shows existing verified office marks beside sender names, with cover names, council masking, chatmarks preferences and gamepad mode respected. No new version letter.
 - **1.6.3**: Personal Discord verification at the top of The Realm with a direct code popup and fresh native GUIDs; broader shared-tool participation checks; scoped signed federation decisions, appeals and revocation; charity mail/history review and Treasurer milestone publication. AU realm identity and repeated realm-link recovery fixes, plus the exact Akafoxslayer portrait and chat artwork. Real signing-key setup, installed-client acceptance and private Link/feed/QR activation remain separate.
-- **1.6.2**: Use existing High Council guild approvals for shared tools, Church conversion tracking and eligible voluntary contributions, with revocations invalidating queued witnesses. Restore Forever realm identity when native realm APIs return empty values, using the player GUID and observed native realm mappings. Reopen the existing ruleset store and its signed role lists. Pause unsolicited guild verification reminders while preserving manual status, approvals and original deadlines.
 
 Every version's notes are in the [GitHub releases](https://github.com/dnl-gentile/olympus-addon/releases). This page is the short one for CurseForge: the [README](https://github.com/dnl-gentile/olympus-addon#olympus) has every section in full.
 

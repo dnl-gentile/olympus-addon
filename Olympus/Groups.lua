@@ -3,15 +3,18 @@ local L = ns.L
 
 -- Shared listings are not the census/control plane. Check both admission and
 -- dispatch so a queued refresh cannot outlive program participation.
+local function Visible() return not ns.QuietPresence() end
 local sharedSend = { guard = function() return ns.SharedToolsHere() end }
-local function SharedSend(dist, text, key, urgent, logged)
-	if not ns.SharedToolsHere() then return false end
-	return ns.Comm.Send(dist, text, key, urgent, logged, nil, sharedSend)
+local sharedRenewal = { guard = function() return Visible() and ns.SharedToolsHere() end }
+local function SharedSend(dist, text, key, urgent, logged, automatic)
+	local options = automatic and sharedRenewal or sharedSend
+	if not options.guard() then return false end
+	return ns.Comm.Send(dist, text, key, urgent, logged, nil, options)
 end
-local function SharedWhisper(to, text, key, urgent, logged)
-	if not ns.SharedPeerAllowed(to) then return false end
-	return ns.Comm.Whisper(to, text, key, urgent, logged, nil,
-		{ guard = function() return ns.SharedPeerAllowed(to) end })
+local function SharedWhisper(to, text, key, urgent, logged, automatic)
+	local function Allowed() return (not automatic or Visible()) and ns.SharedPeerAllowed(to) end
+	if not Allowed() then return false end
+	return ns.Comm.Whisper(to, text, key, urgent, logged, nil, { guard = Allowed })
 end
 
 -- Group listings on the Board (1.4.0): a leader lists a group for a dungeon, a raid, PvP or a quest,
@@ -764,13 +767,13 @@ local function QueueKey(p) return "group" .. p.id end
 
 -- Our GM: how many others are in our group, by class and role, sent after our GL while there is
 -- anyone (and once more when the last one leaves).
-local function SendMembers(p)
+local function SendMembers(p, automatic)
 	local list = Groups.GroupMembers()
 	local sig = MembersSig(list)
 	p.membersSig = sig
 	if #list == 0 and not p.membersSent then return end
 	p.membersSent = #list > 0
-	SharedSend("CHANNEL", Groups.EncodeMembers(p.id, Groups.MemberCounts(list)), "groupm" .. p.id)
+	SharedSend("CHANNEL", Groups.EncodeMembers(p.id, Groups.MemberCounts(list)), "groupm" .. p.id, nil, nil, automatic)
 end
 
 -- Minutes between a listing's refreshes: EVERY_MIN while few are up, up to EVERY_MAX when the
@@ -780,13 +783,13 @@ function Groups.Interval(n)
 	return math.max(Groups.EVERY_MIN, math.min(Groups.EVERY_MAX, math.ceil(n * 12 / 60)))
 end
 
-local function Send(p, now)
+local function Send(p, now, manual)
 	-- (Inside an instance the game holds addon messages: it goes once we are out, Tick.)
-	if ns.ChatLocked() then p.dirty = true return end
+	if ns.ChatLocked() or (not manual and not Visible()) then p.dirty = true return end
 	p.every = Groups.Interval(Groups.Count(nil, now))
-	p.sentAt, p.dirty = now, nil
-	SharedSend("CHANNEL", Message(p, now), QueueKey(p), nil, Words(p))
-	SendMembers(p)
+	p.sentAt, p.dirty, p.explicitEdit = now, nil, nil
+	SharedSend("CHANNEL", Message(p, now), QueueKey(p), nil, Words(p), not manual)
+	SendMembers(p, not manual)
 	Save()
 end
 
@@ -819,22 +822,22 @@ function Groups.Post(kind, target, title, need, note, min, zone)
 		note = ns.Board.CleanNote(note), min = CleanMin(min), zone = kind == "Q" and Groups.CleanZone(zone) or "", raisedAt = now }
 	wipe(applicants)
 	compose = nil
-	Send(own, now)
+	Send(own, now, true)
 	ns.Print(L.GROUPS_LISTED:format(Groups.Target(own.kind, own.target, own.title)))
 	Changed()
 	return true
 end
 
 -- Lowered by us: its GX, and the applicants still waiting told it closed (a few at most).
-function Groups.Close(quiet)
+function Groups.Close(quiet, automatic)
 	if not own then return false end
 	local p = own
-	SharedSend("CHANNEL", "GX~" .. p.id, QueueKey(p))
+	SharedSend("CHANNEL", "GX~" .. p.id, QueueKey(p), nil, nil, automatic)
 	local told = 0
 	for name, a in pairs(applicants) do
 		if a.state == "new" and told < Groups.CLOSE_TELLS then
 			told = told + 1
-			SharedWhisper(name, ("GR~%s~F"):format(p.id))
+			SharedWhisper(name, ("GR~%s~F"):format(p.id), nil, nil, nil, automatic)
 		end
 	end
 	own = nil
@@ -860,16 +863,22 @@ end
 
 -- Our listing as the Board's ask is answered with it (Board.lua): the message, and whether it goes logged.
 function Groups.AnswerMessage(now)
-	if not ns.SharedToolsHere() then return nil end
-	if not own then return nil end
+	if not own or not Visible() or not ns.SharedToolsHere() then return nil end
 	local list = Groups.GroupMembers()
 	return Message(own, now or ns.Now()), Words(own), #list > 0 and Groups.EncodeMembers(own.id, Groups.MemberCounts(list)) or nil
 end
 
+function Groups.Answer(asker, now)
+	local msg, logged, members = Groups.AnswerMessage(now)
+	if msg then SharedWhisper(asker, msg, nil, nil, logged, true) end
+	if members then SharedWhisper(asker, members, nil, nil, nil, true) end
+end
+
 -- A change of our listing (an invite took a role) goes out soon: at once unless it just went.
-local function Update(now)
+local function Update(now, manual)
 	if not own then return end
-	if now - (own.sentAt or -math.huge) >= Groups.UPDATE_GAP then Send(own, now) else own.dirty = true end
+	if manual then own.explicitEdit = true end
+	if now - (own.sentAt or -math.huge) >= Groups.UPDATE_GAP then Send(own, now, own.explicitEdit) else own.dirty = true end
 end
 
 -- An application to our listing, whispered.
@@ -998,7 +1007,7 @@ function Groups.CheckJoins(now)
 	if not changed then return false end
 	if own.need == "000" then
 		ns.Print(L.GROUPS_FILLED)
-		Groups.Close(true)
+		Groups.Close(true, true)
 		return true
 	end
 	Update(now)
@@ -1019,7 +1028,7 @@ function Groups.StepOwnNeed(role)
 	local i = Groups.ROLE[role]
 	if not own or not i then return end
 	own.need = own.need:sub(1, i - 1) .. Cycle(own.kind, own.need:sub(i, i)) .. own.need:sub(i + 1)
-	Update(ns.Now())
+	Update(ns.Now(), true)
 	Save()
 	Redraw()
 	Changed()
@@ -1033,7 +1042,7 @@ function Groups.SetMemberRole(name, role, exact)
 		role = cur == nil and "T" or cur == "T" and "H" or cur == "H" and "D" or nil
 	end
 	roles[name] = Groups.ROLE[role] and role or nil
-	if own then Update(ns.Now()) end
+	if own then Update(ns.Now(), true) end
 	Redraw()
 	Changed()
 end
@@ -1130,17 +1139,17 @@ function Groups.Tick(now)
 			Save()
 			Changed()
 		elseif now - own.raisedAt >= Life(own.kind) then
-			Groups.Close(true)
+			Groups.Close(true, true)
 			ns.Print(L.GROUPS_ENDED)
 		elseif Groups.SIZE[own.kind] == 5 and GroupSize() >= 5 then
 			-- A party is five: full however it filled (invites from the chat too), it comes down.
-			Groups.Close(true)
+			Groups.Close(true, true)
 			ns.Print(L.GROUPS_FILLED)
 		elseif not own.dirty and MembersSig(Groups.GroupMembers()) ~= (own.membersSig or "") then
 			-- Someone joined or left: the listing (its size) and its GM go again soon.
 			Update(now)
 		elseif own.dirty and now - (own.sentAt or -math.huge) >= Groups.UPDATE_GAP then
-			Send(own, now)
+			Send(own, now, own.explicitEdit)
 		elseif now - (own.sentAt or -math.huge) >= own.every * 60 then
 			Send(own, now)
 		end

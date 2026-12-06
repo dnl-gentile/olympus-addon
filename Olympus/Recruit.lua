@@ -1556,6 +1556,23 @@ local function SendOutreach(f, data)
 	return true
 end
 
+local function AnnouncementCount()
+	local total, groups = 0, 0
+	-- The same census rows the All Servers page uses. Only the fresh, accepted subset can
+	-- support a public lower bound, and the unit is characters rather than estimated people.
+	for _, row in ipairs(ns.Data.Groups().rows) do
+		if row.counted and row.fresh and row.validation == "accepted" and row.src ~= "heard" and row.era ~= "beta" then
+			local n = tonumber(row.characters)
+			if n and n > 0 then total, groups = total + n, groups + 1 end
+		end
+	end
+	local step = total > 1000 and 1000 or 100
+	local lower = math.floor((total - 1) / step) * step
+	if lower <= 0 then return nil end
+	local number = tostring(lower):reverse():gsub("(%d%d%d)", "%1,"):reverse():gsub("^,", "")
+	return (groups > 1 and L.RECRUIT_ANNOUNCE_COUNT_GROUPS or L.RECRUIT_ANNOUNCE_COUNT_LOCAL):format(number)
+end
+
 local function AdvanceOutreach(f, queue)
 	if type(queue) ~= "table" or type(queue.index) ~= "number" or ns.ChatLocked() then return false end
 	for i = queue.index + 1, #queue do
@@ -1563,7 +1580,6 @@ local function AdvanceOutreach(f, queue)
 		if not RecentlyContacted(nextPlayer.name, ns.Now()) and SameOutreachPlayer(nextPlayer) then
 			queue.index = i
 			f.text:SetText(OutreachTitle(queue))
-			f.editBox:SetText(L.RECRUIT_WHISPER_MESSAGE)
 			return true
 		end
 	end
@@ -1609,7 +1625,11 @@ StaticPopupDialogs["OLYMPUS_RECRUIT_OUTREACH"] = {
 	editBoxWidth = 380,
 	maxLetters = 250,
 	maxBytes = 251,
-	OnShow = function(f) f.editBox:SetText(L.RECRUIT_WHISPER_MESSAGE) end,
+	OnShow = function(f)
+		local opening = L.RECRUIT_WHISPER_MESSAGE:format(ns.Codec.SanitizeChat(f.data.guild))
+		local count = AnnouncementCount()
+		f.editBox:SetText(opening .. " " .. (count and count .. " " or "") .. L.RECRUIT_ANNOUNCE_JOIN)
+	end,
 	OnAccept = ConfirmOutreach,
 	EditBoxOnEnterPressed = function(editBox, data)
 		local f = editBox:GetParent()
@@ -1691,23 +1711,6 @@ local function CurrentPublicChannel(channel)
 			return current
 		end
 	end
-end
-
-local function AnnouncementCount()
-	local total, groups = 0, 0
-	-- The same census rows the All Servers page uses. Only the fresh, accepted subset can
-	-- support a public lower bound, and the unit is characters rather than estimated people.
-	for _, row in ipairs(ns.Data.Groups().rows) do
-		if row.counted and row.fresh and row.validation == "accepted" and row.src ~= "heard" and row.era ~= "beta" then
-			local n = tonumber(row.characters)
-			if n and n > 0 then total, groups = total + n, groups + 1 end
-		end
-	end
-	local step = total > 1000 and 1000 or 100
-	local lower = math.floor((total - 1) / step) * step
-	if lower <= 0 then return nil end
-	local number = tostring(lower):reverse():gsub("(%d%d%d)", "%1,"):reverse():gsub("^,", "")
-	return (groups > 1 and L.RECRUIT_ANNOUNCE_COUNT_GROUPS or L.RECRUIT_ANNOUNCE_COUNT_LOCAL):format(number)
 end
 
 -- 1.5.8 (the author's ask, 11-12: "tem que ter as variações... que tem uma vibe da Olympus", and
@@ -2105,6 +2108,8 @@ SchedulePauseEnd = function()
 	local at = PauseEnd()
 	if not at then
 		local saved = recruitingGuild and RecruitmentPreference(recruitingGuild)
+		-- A roster refresh can see expiry before this session's timer gets to announce it.
+		if pauseTimer and saved and pauseTimer.at == tonumber(saved.pauseUntil) then return end
 		if saved and saved.pauseUntil then saved.pauseUntil = nil end
 		pauseTimer = nil
 		return

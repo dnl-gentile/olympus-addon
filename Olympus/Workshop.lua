@@ -343,6 +343,7 @@ end
 function Workshop.HandleRoll(dist, sender, text)
 	local alone = dist == "WHISPER"
 	if (dist ~= "CHANNEL" and not alone) or not IsAuthorName(sender) or Workshop.IsAuthor() or not Workshop.Answers() then return end
+	if ns.Relay and ns.Relay.OriginVouched and not ns.Relay.OriginVouched(sender) then return end
 	local id, share = text:match("^V1~(%d+)~(%d+)$")
 	id, share = tonumber(id), tonumber(share)
 	if not id or not share then return end
@@ -720,6 +721,7 @@ end
 
 function Workshop.HandlePresence(dist, sender, text)
 	if dist ~= "CHANNEL" or not IsAuthorName(sender) or Workshop.IsAuthor() then return end
+	if ns.Relay and ns.Relay.OriginVouched and not ns.Relay.OriginVouched(sender) then return end
 	if not text:match("^V4~") then return end
 	local was = Workshop.AuthorOnline()
 	local wasBehind = Workshop.Behind()

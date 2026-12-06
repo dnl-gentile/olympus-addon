@@ -148,7 +148,7 @@ ns.GAMEPAD = {
 		why = "Olympus's border textures and hooks on the target, focus, player and party frames (CheckClassification on TargetFrame/FocusFrame; InitializePartyMemberFrames on PartyFrame, whose member frames get textures and, 1.4.4, their Name and Flash moved one ARTWORK sublevel up, over the border), plus the temporary host-owned presentation parented to the target frame." },
 	{ id = "chat-marks", kind = "chat-filter", files = { "Borders.lua" },
 		guard = "gate", toPad = "inert", toMouse = "install", safe = "off",
-		why = "Olympus's marks before names in the game's chat, through its sender name filter (called isolated); off from its first line under the gamepad UI." },
+		why = "Olympus's marks before names in the game's chat, through its sender name filter and, when Prat rebuilds a player link, its registered message section. Neither registers at a gamepad login. Existing callbacks are inert on a switch to gamepad and resume with mouse input." },
 	{ id = "nameplates", kind = "nameplate-art", files = { "Nameplates.lua" },
 		guard = "gate", toPad = "park", toMouse = "install", safe = "off",
 		why = "Olympus's mark left of a friendly player's name on his nameplate, and the hook on the game's name updates." },

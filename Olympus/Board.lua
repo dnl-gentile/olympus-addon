@@ -675,9 +675,7 @@ local function Answer(asker)
 		SharedWhisper(asker, Message(p, now), nil, nil, p.note ~= "")
 	end
 	if GroupListing() then
-		local msg, logged, members = ns.Groups.AnswerMessage(now)
-		if msg then SharedWhisper(asker, msg, nil, nil, logged) end
-		if msg and members then SharedWhisper(asker, members) end
+		ns.Groups.Answer(asker, now)
 	end
 end
 

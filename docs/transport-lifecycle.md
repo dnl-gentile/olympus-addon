@@ -30,6 +30,10 @@ permission or guild session without changing the wire protocol.
   When a hold ends, work not yet begun that waited ten minutes or more fails with
   "dropped". A transfer already begun still ends "late" after 60 seconds. Pending work is
   not kept across a logout or `/reload`.
+- With the gamepad UI, if the server reports a whisper recipient offline, subsequent
+  queued addon whispers to that address finish as offline for two seconds. A direct
+  addon whisper from that player clears the wait. The first offline notice from
+  the game can still appear, including one per distinct offline player.
 - Treasury, bank and dues work observes current sharing consent and recipient authority.
   Withdrawal cancels both module outboxes and Comm entries. Old timers cannot revive a
   cancelled transfer after consent is given again. Unchanged books can be shared again

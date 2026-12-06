@@ -698,6 +698,7 @@ end
 
 function Moderation.Handle(dist, sender, text)
 	if dist ~= "CHANNEL" then return end
+	if ns.Relay and ns.Relay.OriginVouched and not ns.Relay.OriginVouched(sender) then return end
 	-- An issuer's words come through the logged API, where this client has it (a chat line's rule).
 	if C_ChatInfo and C_ChatInfo.SendAddonMessageLogged and ns.Comm.DeliveredLogged and not ns.Comm.DeliveredLogged() then
 		stats.unlogged = stats.unlogged + 1
@@ -1423,6 +1424,7 @@ end
 
 function Moderation.HandleTimed(dist, sender, text)
 	if dist ~= "CHANNEL" then return end
+	if ns.Relay and ns.Relay.OriginVouched and not ns.Relay.OriginVouched(sender) then return end
 	if C_ChatInfo and C_ChatInfo.SendAddonMessageLogged and ns.Comm.DeliveredLogged and not ns.Comm.DeliveredLogged() then
 		stats.unlogged = stats.unlogged + 1
 		return

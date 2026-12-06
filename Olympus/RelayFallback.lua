@@ -9,7 +9,8 @@ local ADDON, ns = ...
 -- answers (every one left out after a sweep), a guild's registrant (Comm.isRegistrant; the reporter
 -- where no registrant is named) elects up to K provisional relays among the candidates a signed relay
 -- published (RE~1~L, kept a week in the realm group's store), followed by the reporters its census
--- heard within a day. Each candidate answers yes while it has no signed relay, serves
+-- heard within a day. When these do not fill the seats, guild hellos, native party/raid members and recent Who results
+-- supply one candidate per federation guild, in the same family and region. Each candidate answers yes while it has no signed relay, serves
 -- fewer than PROVISIONAL_MAX guilds and is no quiet, net-off or modified client. A provisional relay
 -- carries numbers, member weight only: it takes the words of the clients that whisper it first-hand
 -- (hop "L"), sends its own census snapshots (CG) and carried totals (CX) to its registrants and to its
@@ -22,7 +23,9 @@ local ADDON, ns = ...
 -- than a member's word: a provisional relay forwards no other origin's word but its peers' snapshots
 -- and the author's signed looks (QA, which prove themselves).
 --
---   RE~1~P                       registrant -> candidate: will you serve?
+--   RE~1~P                       ask a signed-list or recent census reporter candidate
+--   RE~2~P                       ask a native-only candidate; 1.6.5 and earlier ignore this word
+-- Both questions use the usual Y/N answers. Native discovery never retries a silent peer with v1.
 --   RE~1~Y~<serving>             candidate -> registrant: yes (how many guilds it serves)
 --   RE~1~N[~<signed relay>]      candidate -> registrant: no (and a signed relay it reached, to ping)
 --   RE~1~Z[~<signed relay>]      provisional relay -> its registrants and peers: a signed relay answered
@@ -42,6 +45,10 @@ F.CANDIDATES_MAX = 8
 F.CANDIDATES_BYTES = 190  -- a list word's bytes at most: its relay's labels around it keep it one whisper
 F.RENDEZVOUS_TOP = 12     -- without a list: the reporters heard within RENDEZVOUS_FOR, the first by hash
 F.RENDEZVOUS_FOR = 86400
+F.NATIVE_MAX = 64         -- recent Who observations, session only
+F.NATIVE_PER_GUILD = 6    -- leave room for other guilds in a large Who result
+F.NATIVE_FOR = 900
+F.NATIVE_ASKS = 6         -- new native probes per minute; a refused local send does not spend one
 F.DISSENT_WINDOW = 1800   -- two strikes within this leave a provisional relay out
 F.DISSENT_STRIKES = 2
 F.IDLE_FOR = 600          -- a provisional relay nobody asked or registered with this long stops serving
@@ -68,6 +75,9 @@ local rowsHeard = {}    -- guild (lower) -> provisional relay (lower) -> { total
 local firstSeen = {}    -- (on a signed relay) registrant (lower) -> when its registration was first held
 local lastPublish = -math.huge
 local cache = { at = -math.huge }
+local native = {}
+local groupChecked = -math.huge
+local retryAt, probeWindow, probes = -math.huge, -math.huge, 0
 
 -- Older relay modules expose only the name-based probe for a known raw realm.
 local function OwnRelay(own, byName)
@@ -110,25 +120,153 @@ local function Stored(now)
 	if now - c.made > F.CANDIDATES_KEEP or c.made > now + 300 then return nil end
 	return c
 end
+-- A qualified sender supplies its realm. Historical member-weight routes on an
+-- unresolved client can still use the bare names that the server actually delivers.
+local function ScopedPeer(name)
+	return not ns.RealmOf(name) or (ns.Relay.PeerRealmAllowed(name) and ns.Relay.RegionAllows(name))
+end
+-- Only native names with a known matching region and ruleset can extend the old rendezvous.
+-- Who never proves addon presence. Its candidates must answer the same whisper as a reporter.
+local function NativeName(name)
+	local R, here = ns.Relay, ns.realm
+	local family = ns.ForeverFamily(here)
+	if not family or not R.On() then return end
+	local full = ns.FullName(name, here)
+	local realm = ns.RealmOf(full)
+	local region = R.RegionOf(here)
+	if not realm or not region or R.RegionOf(realm) ~= region or ns.ForeverFamily(realm) ~= family then return end
+	local short = Short(full)
+	if short ~= "" and #short <= NAME_MAX and not full:find("[~,|%c]") then return full end
+end
+-- Use a plain whisper locally, and the server's qualified address across sub-realms.
+local function Address(name)
+	local realm = ns.RealmOf(name)
+	return realm and realm ~= ns.realm and name or Short(name)
+end
+local function Saw(name, guild)
+	if not ns.IsMember() then return end
+	local full = NativeName(name)
+	if not full then return end
+	local now, key = Now(), Lower(full)
+	local old = native[key]
+	if not ns.IsFederation(guild) then
+		if old then native[key], cache.at = nil, -math.huge end
+		return
+	end
+	guild = Lower(guild)
+	if old and old.guild == guild then old.at = now; return end
+	native[key] = nil
+	local total, members, oldest, oldestMember = 0, 0, nil, nil
+	local function Older(k, other)
+		return not other or native[k].at < native[other].at or (native[k].at == native[other].at and k > other)
+	end
+	for k, entry in pairs(native) do
+		total = total + 1
+		if Older(k, oldest) then oldest = k end
+		if entry.guild == guild then
+			members = members + 1
+			if Older(k, oldestMember) then oldestMember = k end
+		end
+	end
+	local evict = members >= F.NATIVE_PER_GUILD and oldestMember or total >= F.NATIVE_MAX and oldest
+	if evict then
+		if native[evict].at == now and key > evict then return end
+		native[evict] = nil
+	end
+	native[key], cache.at = { name = full, guild = guild, at = now }, -math.huge
+end
+if ns.Who and type(ns.Who.OnSaw) == "function" then ns.Who.OnSaw(Saw) end
+
+-- Read only units that already belong to the player's current party or raid.
+-- No active Who search, group action, presence announcement or outbound roster.
+local function ObserveGroup(now)
+	if now >= groupChecked and now - groupChecked < 60 then return end
+	groupChecked = now
+	if ns.faction ~= "Alliance" and ns.faction ~= "Horde" then return end
+	if not (GetNumGroupMembers and IsInRaid and GetGuildInfo and UnitFactionGroup) then return end
+	local n, raid = GetNumGroupMembers(), IsInRaid()
+	if ns.IsSecret(n, raid) or type(n) ~= "number" or n < 2 then return end
+	for i = 1, raid and math.min(n, 40) or math.min(n - 1, 4) do
+		local unit = (raid and "raid" or "party") .. i
+		local faction = UnitFactionGroup(unit)
+		if not ns.IsSecret(faction) and faction == ns.faction then
+			local full, guild = ns.UnitFullName(unit), GetGuildInfo(unit)
+			if not ns.IsSecret(full, guild) and full and full ~= ns.me then Saw(full, guild) end
+		end
+	end
+end
+
+local function NativeCandidates(now, day, list, seen, guilds)
+	local R = ns.Relay
+	local mine = NativeName(ns.me)
+	if not mine or not ns.IsMember() then return end
+	if not R.SignedAnswered(now) then ObserveGroup(now) end
+	local localGuild = Lower(GetGuildInfo and GetGuildInfo("player"))
+	local best, official = {}, {}
+	for _, name in ipairs(R.Names(true)) do official[Key(name)] = true end
+	local function Consider(full, guild, heard)
+		if not full or guild == "" or guilds[guild] then return end
+		local key = Key(full)
+		local a = answers[key]
+		if seen[key] or official[key] or R.IsLeftOut(full) or Quarantined(full) then return end
+		if a and a.native and Lower(a.native) ~= Lower(full) then return end
+		if a and (a.kind == "none" or a.kind == "N") and now - a.at < R.DEAD_FOR then return end
+		local score = Hash(Lower(full) .. "#" .. day)
+		local old = best[guild]
+		if not old or (heard and not old.heard)
+			or (heard == old.heard and (score < old.score or (score == old.score and full < old.name))) then
+			best[guild] = { name = full, score = score, heard = heard }
+		end
+	end
+	for k, entry in pairs(native) do
+		if now < entry.at or now - entry.at >= F.NATIVE_FOR then native[k] = nil
+		else Consider(NativeName(entry.name), entry.guild) end
+	end
+	local peers = ns.Comm.Peers()
+	for _, peer in ipairs(peers) do Consider(NativeName(peer), localGuild, true) end
+	-- With evidence of another addon user or guild, our guild can offer its own seat too.
+	if #peers > 0 or (next(best) and not best[localGuild]) then Consider(mine, localGuild, true) end
+	local order = {}
+	for _, candidate in pairs(best) do order[#order + 1] = candidate end
+	table.sort(order, function(a, b) if a.score ~= b.score then return a.score < b.score end return a.name < b.name end)
+	for _, candidate in ipairs(order) do
+		if #list >= F.RENDEZVOUS_TOP then break end
+		local key = Key(candidate.name)
+		if not seen[key] then
+			list[#list + 1], seen[key], cache.native[key] = Address(candidate.name), true, candidate.name
+		end
+	end
+end
 -- The reporters our census heard within a day, the first RENDEZVOUS_TOP by a hash of
 -- the name and the day (two clients that heard the same reporters ask the same ones).
 local function Rendezvous(now)
-	local list, seen = {}, {}
+	local list, seen, represented = {}, {}, {}
 	local day = math.floor(now / 86400)
 	local guilds = ns.rdb and ns.rdb.guilds
-	for _, g in pairs(type(guilds) == "table" and guilds or {}) do
+	for guild, g in pairs(type(guilds) == "table" and guilds or {}) do
 		local who = type(g) == "table" and g.reporterFull
 		local short = type(who) == "string" and Short(who) or ""
 		local key = short:lower()
+		local R = ns.Relay
 		if short ~= "" and not seen[key] and #short <= NAME_MAX and not short:find("[~,|%c]")
-			and now - (tonumber(g.t) or 0) <= F.RENDEZVOUS_FOR and not ns.Relay.IsRelay(short) then
+			and now - (tonumber(g.t) or 0) <= F.RENDEZVOUS_FOR and not R.IsRelay(short)
+			and ScopedPeer(who) then
 			seen[key] = true
-			list[#list + 1] = { name = short, score = Hash(key .. "#" .. day) }
+			list[#list + 1] = { name = short, guild = Lower(g.guild or guild), score = Hash(key .. "#" .. day) }
 		end
 	end
 	table.sort(list, function(a, b) if a.score ~= b.score then return a.score < b.score end return a.name < b.name end)
 	local out = {}
-	for i = 1, math.min(#list, F.RENDEZVOUS_TOP) do out[i] = list[i].name end
+	for i = 1, math.min(#list, F.RENDEZVOUS_TOP) do
+		out[i], represented[list[i].guild] = list[i].name, true
+	end
+	cache.native = {}
+	for key, answer in pairs(answers) do
+		if answer.native and answer.kind ~= "wait" and now - answer.at >= math.max(F.NATIVE_FOR, ns.Relay.VERIFIED_FOR, ns.Relay.DEAD_FOR) then
+			answers[key] = nil
+		end
+	end
+	if #out < F.RENDEZVOUS_TOP then NativeCandidates(now, day, out, seen, represented) end
 	return out
 end
 -- The candidates in order, where they came from ("list" or "rendezvous"), and the list held.
@@ -272,7 +410,7 @@ function F.Elected(now)
 	for _, name in ipairs((F.Candidates(now))) do
 		local a = answers[Key(name)]
 		if a and a.kind == "Y" and Fresh(a, now) and not R.IsLeftOut(name) then
-			out[#out + 1] = Short(name)
+			out[#out + 1] = a.name
 			if #out >= F.K then break end
 		end
 	end
@@ -280,7 +418,9 @@ function F.Elected(now)
 end
 function F.IsElected(name, now)
 	local key = Key(name)
-	if key == "" then return false end
+	if key == "" or not ScopedPeer(name) then return false end
+	local a = answers[key]
+	if a and a.native and ns.RealmOf(name) and Lower(name) ~= Lower(a.native) then return false end
 	for _, n in ipairs(F.Elected(now)) do if Key(n) == key then return true end end
 	return false
 end
@@ -301,6 +441,9 @@ local function Serves(name)
 	for _, r in pairs(registrants) do if Key(r.name) == key then return true end end
 	return false
 end
+local function MayRevealPresence()
+	return not (ns.QuietPresence and ns.QuietPresence())
+end
 -- (asker: who asks; a guild we serve already is never refused for being one too many.)
 local function Eligible(now, asker)
 	local R = ns.Relay
@@ -309,7 +452,7 @@ local function Eligible(now, asker)
 	if signed then return false, signed end
 	Prune(now)
 	if Count(registrants) >= F.PROVISIONAL_MAX and not Serves(asker) then return false end
-	if ns.QuietPresence and ns.QuietPresence() then return false end
+	if not MayRevealPresence() then return false end
 	local M = ns.Moderation
 	if type(M) == "table" and not M.missing and type(M.SelfOff) == "function" and M.SelfOff() then return false end
 	if not R.VersionOf(ns.VERSION) then return false end -- (a modified build)
@@ -330,28 +473,60 @@ function F.Serving() return serving ~= nil end
 local Elect
 local function Ask(name, now)
 	local key = Key(name)
-	local a = { kind = "wait", at = now, name = Short(name) }
+	local full = cache.native and cache.native[key]
+	local a = { kind = "wait", at = now, name = full and Address(full) or Short(name), native = full }
 	answers[key] = a
 	stats.pinged = stats.pinged + 1
-	if key == Key(ns.me) then -- (ourselves: answered here)
+	if key == Key(ns.me) and (not full or Lower(full) == Lower(ns.me)) then -- (ourselves: answered here)
 		if Eligible(now, ns.me) then Serve(now); a.kind = "Y"; stats.yes = stats.yes + 1
 		else a.kind = "N"; stats.no = stats.no + 1 end
 		return
 	end
 	ns.Relay.Quiet(a.name)
-	ns.Comm.Whisper(a.name, "RE~1~P", "relay elect " .. key, true)
-	ns.After(ns.Relay.PING_WAIT, "relay elect", function()
-		if answers[key] == a and a.kind == "wait" then
-			a.kind, a.at = "none", Now()
-			stats.none = stats.none + 1
-			ns.SafeCall("relay elect", Elect, Now())
+	if full then probes = probes + 1 end
+	local window = probeWindow
+	-- An old quiet client answers v1 with a refusal. Every newly discovered address uses
+	-- v2, including one whose guild hello predates quiet mode. A saved list and the census
+	-- reporters selected before NativeCandidates retain their original v1 route.
+	local probe = "RE~1~P"
+	if full then
+		probe = "RE~2~P"
+		local list = Stored(now)
+		for _, listed in ipairs(list and list.names or {}) do
+			if type(listed) == "string" and Lower(Address(listed)) == Lower(a.name) then
+				probe = "RE~1~P"
+				break
+			end
 		end
-	end)
+	end
+	ns.Comm.Whisper(a.name, probe, "relay elect " .. key, true, false, function(sent, why, attempted)
+		if answers[key] ~= a then return end
+		if not sent and why == 12 and attempted ~= false then -- Blizzard answered this probe itself.
+			a.kind, a.at, cache.at = "none", Now(), -math.huge
+			stats.none = stats.none + 1
+			return
+		end
+		if not sent then
+			answers[key], retryAt = nil, Now() + F.TICK
+			if full and window == probeWindow then probes = math.max(0, probes - 1) end
+			return
+		end
+		a.sent = true
+		-- Reserve the response window only once the game's send API accepted this whisper.
+		ns.After(ns.Relay.PING_WAIT, "relay elect", function()
+			if answers[key] == a and a.kind == "wait" then
+				a.kind, a.at, cache.at = "none", Now(), -math.huge
+				stats.none = stats.none + 1
+				ns.SafeCall("relay elect", Elect, Now())
+			end
+		end)
+	end, { guard = function() return answers[key] == a and WantsElection(Now()) end })
 end
 -- Asks the candidates in order, K at a time, until K said yes (the left out and the modified skipped).
 Elect = function(now)
 	now = now or Now()
-	if not WantsElection(now) then return end
+	if not WantsElection(now) or now < retryAt then return end
+	if now - probeWindow >= 60 or now < probeWindow then probeWindow, probes = now, 0 end
 	local R = ns.Relay
 	local y, waiting = 0, 0
 	for _, name in ipairs((F.Candidates(now))) do
@@ -362,7 +537,8 @@ Elect = function(now)
 			-- (passed over: no answer to its ping, offline, disagreed, or a modified build)
 		elseif a and Fresh(a, now) then
 			if a.kind == "Y" then y = y + 1 elseif a.kind == "wait" then waiting = waiting + 1 end
-		elseif y + waiting < F.K then
+		elseif y + waiting < F.K and now >= retryAt
+			and (not cache.native[key] or key == Key(ns.me) or probes < F.NATIVE_ASKS) then
 			Ask(name, now)
 			local kind = answers[key] and answers[key].kind
 			if kind == "Y" then y = y + 1 elseif kind == "wait" then waiting = waiting + 1 end
@@ -374,9 +550,10 @@ function F.Want(now) Elect(now or Now()) end
 
 local function Reply(to, text)
 	ns.Relay.Quiet(to)
-	ns.Comm.Whisper(Short(to), text, "relay elect answer " .. Key(to), true)
+	ns.Comm.Whisper(Address(to), text, "relay elect answer " .. Key(to), true, false, nil, { guard = MayRevealPresence })
 end
 local function OnAsk(sender, now)
+	if not MayRevealPresence() then return true end -- Even a refusal would announce this character.
 	local ok, signed = Eligible(now, sender)
 	if ok then
 		Serve(now)
@@ -390,7 +567,7 @@ local function OnAsk(sender, now)
 end
 local function OnYes(sender, rest, now)
 	local a = answers[Key(sender)]
-	if not a or a.kind ~= "wait" then return false end -- (only an answer we wait for)
+	if not a or a.kind ~= "wait" or not a.sent then return false end -- (only an answer to a sent ask)
 	a.kind, a.at, a.serving = "Y", now, tonumber(rest) or 0
 	stats.yes = stats.yes + 1
 	ns.SafeCall("relay flush", ns.Relay.Flush) -- (what waited for a relay goes now)
@@ -403,7 +580,7 @@ end
 local function OnNo(sender, rest, now)
 	local a = answers[Key(sender)]
 	if not a or a.kind == "N" then return false end
-	a.kind, a.at = "N", now
+	a.kind, a.at, cache.at = "N", now, -math.huge
 	stats.no = stats.no + 1
 	Reconsider(rest)
 	Elect(now)
@@ -473,7 +650,7 @@ Pump = function()
 			end
 			d.started, dripBusy = true, true
 			ns.Relay.Quiet(d.name)
-			ns.Comm.SendBatch("WHISPER", batch, nil, Short(d.name), true, function(sent)
+			ns.Comm.SendBatch("WHISPER", batch, nil, Address(d.name), true, function(sent)
 				if sent and d.index < #d.batches then
 					d.index = d.index + 1
 				else
@@ -510,7 +687,7 @@ local function Spread(flag, origin, word, toPeers, except)
 	local from = Key(origin)
 	for _, r in pairs(registrants) do
 		local key = Key(r.name)
-		if r.name ~= ns.me and key ~= from and key ~= except then DripTo(Short(r.name), tag, batches) end
+		if r.name ~= ns.me and key ~= from and key ~= except then DripTo(Address(r.name), tag, batches) end
 	end
 	if toPeers then
 		for _, p in ipairs(Peers(now)) do
@@ -567,6 +744,7 @@ end
 function F.HandleIn(dist, sender, text)
 	local R = ns.Relay
 	if dist ~= "WHISPER" or type(R) ~= "table" or not R.On() then return false end
+	if not ScopedPeer(sender) then return false end
 	local flag, body = tostring(text):match("^RL~([LP])~(.*)$")
 	if not flag then return false end
 	if not serving then
@@ -689,8 +867,10 @@ end
 local function Carried(sender, origin, word, now)
 	if word:match("^QA~") then return true end
 	local snapshot = word:match("^CG~%d+~S~") ~= nil
-	if Key(origin) == Key(sender) then return snapshot or word:match("^CX~") ~= nil end
-	return snapshot and F.IsElected(origin, now)
+	local source = ns.FullName(origin, ns.realm)
+	if not ScopedPeer(source) then return false end
+	if Lower(source) == Lower(ns.FullName(sender, ns.realm)) then return snapshot or word:match("^CX~") ~= nil end
+	return snapshot and F.IsElected(source, now)
 end
 -- RO heard: only from a provisional relay this client elected, and only what such a relay carries;
 -- taken as from its origin (hop "O": nothing trusted comes this way) and handed to our guild once.
@@ -729,7 +909,7 @@ function F.StandDown(signed)
 		if key == "" or key == mine or told[key] then return end
 		told[key] = true
 		ns.Relay.Quiet(Short(name))
-		ns.Comm.Whisper(Short(name), msg, "relay stand down " .. key, true)
+		ns.Comm.Whisper(Address(name), msg, "relay stand down " .. key, true)
 	end
 	for _, r in pairs(registrants) do Tell(r.name) end
 	for _, p in ipairs(Peers(Now())) do Tell(p) end
@@ -776,7 +956,8 @@ function F.Tick(now)
 	-- An elector whose signed relays' marks lapsed pings them again now (Relay.Sweep: once each, its
 	-- pings' own guards), so one back online is found at once and a dead one is left out again within
 	-- PING_WAIT, the provisional relays carrying on meanwhile.
-	if not serving and next(answers) ~= nil and F.Elector() and R.SignedLive(now) > 0 and not R.SignedAnswered(now) then R.Sweep() end
+	if not serving and F.Elector() and R.SignedLive(now) > 0 and not R.SignedAnswered(now)
+		and (next(answers) or #F.Candidates(now) > 0) then R.Sweep() end
 	Elect(now)
 	Pump()
 end
@@ -785,10 +966,13 @@ function F.Handle(dist, sender, text)
 	local R = ns.Relay
 	if type(R) ~= "table" or not R.On() or type(sender) ~= "string" then return false end
 	local kind, rest = tostring(text):match("^RE~1~(%u)~?(.*)$")
+	if text == "RE~2~P" then kind = "P" end
 	if not kind then return false end
 	local now = Now()
 	if kind == "L" then return dist == "CHANNEL" and TakeList(sender, rest, now) end
-	if dist ~= "WHISPER" then return false end
+	if dist ~= "WHISPER" or not ScopedPeer(sender) then return false end
+	local a = answers[Key(sender)]
+	if kind ~= "P" and a and a.native and Lower(ns.FullName(sender, ns.realm)) ~= Lower(a.native) then return false end
 	if kind == "P" then return OnAsk(sender, now) end
 	if kind == "Y" then return OnYes(sender, rest, now) end
 	if kind == "N" then return OnNo(sender, rest, now) end
@@ -861,6 +1045,7 @@ function F.Stats()
 end
 
 function F.Reset() -- (tests: Relay.Reset calls it through Relay.ResetHooks)
+	wipe(native); groupChecked, retryAt, probeWindow, probes = -math.huge, -math.huge, -math.huge, 0
 	wipe(answers); wipe(registrants); wipe(drip); wipe(sets); wipe(picks); wipe(strikes); wipe(rowsHeard); wipe(firstSeen)
 	serving, dripBusy, lastPick, lastWhy, lastPublish = nil, false, false, nil, -math.huge
 	cache.list, cache.at, cache.held, cache.combined = nil, -math.huge, nil, nil
