@@ -215,6 +215,46 @@ test("origin provenance: signed relay census authority is retained", function()
 	end)
 end)
 
+test("origin provenance: provisional snapshots keep one originating observer across elected peer routes without gaining authority", function()
+	World(function()
+		local c = Client(); Data(c)
+		local first, second = "Prov One-Realm", "Prov Two-Realm"
+		local word = "CG~2~S~100000~ForeverPvE~Alliance~Olympus Distant,50,4,300,100000"
+		local receive = c.Data.ReceiveGlobalCensus
+		c.Comm.Handle("CG", function(dist, sender, text)
+			eq(c.Relay.HopTrusted(), false, "a provisional path still grants no trusted authority")
+			if sender ~= select(2, c.Relay.Hop()) then eq(c.Relay.OriginVouched(sender), false) end
+			return receive(dist, sender, text)
+		end)
+		-- RelayFallback.HandleRO separately admits only elected/scoped snapshot origins.
+		-- Here exercise the resulting real O context and census receiver directly.
+		c.Relay.TakeVia("O", second, first, word)
+		eq(Count(c.rdb.censusWitness["olympus distant"]), 1)
+		eq(Count(c.rdb.censusGlobal), 0)
+		c.Relay.TakeVia("O", first, first, word)
+		eq(Count(c.rdb.censusWitness["olympus distant"]), 1, "another path is not another observer")
+		eq(Count(c.rdb.censusGlobal), 0)
+		c.Relay.TakeVia("O", second, second, word)
+		eq(Count(c.rdb.censusWitness["olympus distant"]), 2)
+		eq(c.rdb.censusGlobal["olympus distant"].total, 50, "two independent provisional observations still count")
+	end)
+end)
+
+test("origin provenance: approximate census agreement is not an exact observation fingerprint", function()
+	World(function()
+		for field = 1, 4 do
+			local c, deliver = Client(); Data(c)
+			local values = { 50, 4, 300, 100000 }
+			local base = "CG~2~S~100000~ForeverPvE~Alliance~Olympus Distant,50,4,300,100000"
+			c.Relay.TakeVia("O", OTHER, OTHER, base)
+			values[field] = values[field] + 1
+			local changed = ("CG~2~S~100000~ForeverPvE~Alliance~Olympus Distant,%d,%d,%d,%d"):format(unpack(values))
+			Guild(c, deliver, MEMBER, AUTHOR, changed)
+			eq(Count(c.rdb.censusWitness["olympus distant"]), 2, "different field " .. field .. " is a separate ordinary assertion")
+		end
+	end)
+end)
+
 test("origin provenance: ordinary raw census rows display without multiplying leadership votes", function()
 	World(function()
 		local c, deliver = Client(); Data(c)

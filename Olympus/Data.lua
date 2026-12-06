@@ -1275,14 +1275,37 @@ end
 -- A member's row heard: kept as his witness; when two people's rows of the guild agree, the newer of
 -- the agreeing pair is taken (true when the shown row changed). Older witnesses and the excess go.
 local function TakeWitness(row, sender, now)
+	local guildCopy = Hop() == "G" and RelayAsk("OriginVouched", sender) == false
+	local provisional = Hop() == "O"
 	sender = WitnessSender(sender)
 	local who = PersonKey(sender)
 	if not who then return false end
 	local all, key = Witnesses(), row.name:lower()
 	local list = type(all[key]) == "table" and all[key] or {}
 	all[key] = list
+	-- RO already admits a scoped snapshot observer, not an authority. Its RG
+	-- copy is the same observation, not the forwarding guildmate's second vote.
+	-- Compare every row field exactly; approximate agreement cannot prove a copy.
+	local function SameObservation(e)
+		return type(e) == "table" and type(e.name) == "string" and e.name:lower() == key
+			and e.total == row.total and e.online == row.online
+			and e.avg10 == row.avg10 and e.observed == row.observed
+			and now - (tonumber(e.heard) or 0) <= Data.WITNESS_KEEP
+	end
+	if guildCopy then
+		for _, e in pairs(list) do
+			if SameObservation(e) and e.ro then return false, false end
+		end
+	elseif provisional then
+		for person, e in pairs(list) do
+			if SameObservation(e) and e.guildCopy then list[person] = nil end
+		end
+	end
+	local old = list[who]
+	local observedRO = provisional or (SameObservation(old) and old.ro)
 	list[who] = { name = row.name, total = row.total, online = row.online, avg10 = row.avg10,
-		observed = row.observed, heard = now, by = ns.FullName(sender) }
+		observed = row.observed, heard = now, by = ns.FullName(sender),
+		ro = observedRO or nil, guildCopy = (guildCopy and not observedRO) or nil }
 	local entries = {}
 	for person, e in pairs(list) do
 		if type(e) ~= "table" or now - (tonumber(e.heard) or 0) > Data.WITNESS_KEEP or now - (tonumber(e.observed) or 0) > Data.KEEP then

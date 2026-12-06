@@ -3732,7 +3732,10 @@ function Relay.OriginVouched(origin)
 end
 -- Unattested origins carried by one guildmate are one witness, not many people.
 function Relay.WitnessOrigin(origin)
-	if Relay.OriginVouched(origin) then return origin end
+	-- Other lanes retain their admitted snapshot observer across alternate paths.
+	-- In particular RO checks elected/scoped sources before TakeVia, and its O
+	-- hop remains untrusted: preserving that observer does not grant its roles.
+	if hop ~= "G" or Relay.OriginVouched(origin) then return origin end
 	return type(hopSender) == "string" and hopSender ~= "" and hopSender or nil
 end
 function Relay.MeshPeer(name)

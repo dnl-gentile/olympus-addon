@@ -319,6 +319,41 @@ test("1.5.5 fallback: a guild's census report reaches two provisional relays fir
 	end)
 end)
 
+test("fallback witness provenance: one native guild sender cannot multiply observations by naming two elected origins", function()
+	World(function(W)
+		local ps = Provisional(W, { census = true })
+		local rx = W.Node("Witness Reader", ps[1].guild, { registrant = true, census = true })
+		Elect(W, { ps[1], ps[2], ps[3], rx })
+		for _, p in ipairs(ps) do eq(W.As(rx, rx.c.RelayFallback.IsElected, p.c.me), true) end
+		local word = ("CG~1~S~%d~Olympus Distant,50,4,300,%d"):format(W.now, W.now)
+		for _, origin in ipairs({ ps[2].c.me, ps[3].c.me }) do
+			W.As(rx, rx.deliver, "GUILD", ps[1].c.me, "RG~P~" .. origin .. "~" .. word)
+		end
+		eq(rx.c.Data.GlobalWitnesses("Olympus Distant"), nil)
+		local count = 0 for _ in pairs(rx.c.rdb.censusWitness["olympus distant"]) do count = count + 1 end
+		eq(count, 1, "election never turns an unsigned guild claim into another independent observer")
+	end)
+end)
+
+test("fallback witness provenance: exact RO and RG observation copies count once in either order, a second observer still counts", function()
+	for _, guildFirst in ipairs({ false, true }) do
+		World(function(W)
+			local ps = Provisional(W, { census = true })
+			local rx = W.Node("Witness Reader", ps[1].guild, { registrant = true, census = true })
+			Elect(W, { ps[1], ps[2], ps[3], rx })
+			local word = ("CG~1~S~%d~Olympus Distant,50,4,300,%d"):format(W.now, W.now)
+			local function GuildCopy() W.As(rx, rx.deliver, "GUILD", ps[1].c.me, "RG~P~" .. ps[2].c.me .. "~" .. word) end
+			local function Observer() W.As(rx, rx.deliver, "WHISPER", ps[2].c.me, "RO~P~" .. ps[2].c.me .. "~" .. word) end
+			if guildFirst then GuildCopy(); Observer() else Observer(); GuildCopy() end
+			eq(rx.c.Data.GlobalWitnesses("Olympus Distant"), nil, "one observation remains uncounted")
+			local count = 0 for _ in pairs(rx.c.rdb.censusWitness["olympus distant"]) do count = count + 1 end
+			eq(count, 1, "no extra native vote for the copy")
+			W.As(rx, rx.deliver, "WHISPER", ps[3].c.me, "RO~P~" .. ps[3].c.me .. "~" .. word)
+			eq(rx.c.Data.GlobalWitnesses("Olympus Distant"), 2, "two admitted originating snapshots agree")
+		end)
+	end
+end)
+
 test("1.5.5 fallback: a provisional relay whose snapshot misreports the receiver's own guild is left out, and the next candidate is elected", function()
 	World(function(W)
 		local ps = Provisional(W)
