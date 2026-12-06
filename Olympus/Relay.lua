@@ -370,12 +370,25 @@ function Relay.Names(withSelf, signedOnly, foreign, peerRealm)
 		local names = ns.ScopedCouncilNames()
 		c = names and { names = names, realm = ns.group }
 	end
-	if not horde and type(c) == "table" and type(c.names) == "table"
-		and not (peerRealm and coarse and c.realm == family) then
+	if not horde and type(c) == "table" and type(c.names) == "table" then
 		local list = {}
 		for _, name in pairs(c.names) do list[#list + 1] = name end
 		table.sort(list)
-		for _, name in ipairs(list) do Add(name, c.realm) end
+		for _, name in ipairs(list) do
+			local include = true
+			if peerRealm and family and (c.realm == nil or c.realm == family) then
+				local raw = ns.RealmOf(name)
+				if raw then
+					local region = Relay.RegionOf(raw)
+					include = ns.ForeverRegion(raw) ~= nil or (region ~= nil and region == Relay.RegionOf(peerRealm))
+				else
+					include = ns.realm ~= "?" and peerRegion == "US"
+				end
+			elseif peerRealm and ns.realm == "?" then
+				include = false
+			end
+			if include then Add(name, c.realm) end
+		end
 	end
 	if horde or coarse then
 		if ns.AuthorCharactersOf then for _, n in ipairs((ns.AuthorCharactersOf(ns.faction))) do Add(n) end end

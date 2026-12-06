@@ -1628,22 +1628,18 @@ function ns.ScopedCouncilNames()
 	return scopeCouncil.names
 end
 function ns.IsOwnHighCouncillor()
-	if ns.realm ~= "?" then return ns.IsHighCouncillor(ns.me) end
-	local player, side = OwnScopeCharacter()
-	local names = side == "Alliance" and ns.ScopedCouncilNames()
-	return names and names[player:lower()] ~= nil or false
+	return ns.IsHighCouncillor(ns.me)
 end
 
 function ns.IsHighCouncillor(name)
 	local c = ns.rdb and ns.rdb.council
-	if type(name) ~= "string" or type(c) ~= "table" or type(c.names) ~= "table" then return false end
-	local names = c.names
-	if ownScopeFamily and ns.realm == "?" then names = ns.ScopedCouncilNames() end
-	if not names or not names[ns.ShortName(name):lower()] then return false end
+	if ns.realm == "?" or type(name) ~= "string" or type(c) ~= "table" or type(c.names) ~= "table" then return false end
+	if not c.names[ns.ShortName(name):lower()] then return false end
 	local family = ns.OwnForeverFamily()
 	if family and (c.realm == nil or c.realm == family) then
-		-- HS1's short names on a whole family identify no other region.
-		return ns.realm ~= "?" and OfGroup(name, ns.realm)
+		-- Legacy family-only appointments are treated as US. A signed list
+		-- with concrete realms below supplies its own geographic scope.
+		return ns.ForeverRegion(ns.realm) == "US" and OfGroup(name, ns.realm)
 	end
 	return OfListGroup(name, c.realm)
 end

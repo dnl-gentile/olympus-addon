@@ -129,6 +129,7 @@ test("realm recovery native: UnitFullName can supply an actual realm without tre
 end)
 
 test("realm recovery late: indefinite initial blank keeps UI lifecycle then recovers existing roles exactly once", function()
+	local raw = "CAMWOWUS1Realm9PvP" -- a US member of the legacy family-wide council
 	local council = { realm = "ForeverPvP", names = { ["lida fenn"] = "Lida Fenn" } }
 	local pvp, pve = { guilds = {}, council = council }, { guilds = {}, keep = true }
 	local unknown = { guilds = { old = { total = 50 } }, keep = true }
@@ -143,14 +144,14 @@ test("realm recovery late: indefinite initial blank keeps UI lifecycle then reco
 	eq(c.ns.rdb, unknown)
 	eq(c.ns.db.inspect, inspect, "no unknown-scope character migration")
 	for _ = 1, 3 do assert(c:Retry()); eq(c.ns.realm, "?") end
-	c.profileRealm = REALM
+	c.profileRealm = raw
 	assert(c:Retry())
-	eq(c.ns.realm, REALM); eq(c.ns.group, "ForeverPvP")
-	eq(c.ns.me, "Lida Fenn-" .. REALM)
+	eq(c.ns.realm, raw); eq(c.ns.group, "ForeverPvP")
+	eq(c.ns.me, "Lida Fenn-" .. raw)
 	eq(c.ns.rdb, pvp); eq(c.ns.rdb.council, council)
 	eq(c.ns.IsHighCouncillor(c.ns.me), true, "the retained appointment is usable in the recovered family")
 	eq(c.ns.rdb.inspect, inspect)
-	eq(c.ns.db.blocked["troll-" .. REALM:lower()], true)
+	eq(c.ns.db.blocked["troll-" .. raw:lower()], true)
 	eq(c.ns.db.realms["?"], unknown); eq(unknown.keep, true)
 	eq(unknown.guilds.old.total, 50, "unknown reports are not relabeled as the known family")
 	eq(c.ns.db.realms.ForeverPvE, pve)
@@ -393,11 +394,13 @@ test("realm recovery own scope: verified council, king, treasury and quaestor ke
 		eq(ns.IsOwnTreasurer(ns.KING_GUILD_FOREVER.Alliance), player == "Ledger")
 		eq(ns.IsOwnTreasurer("Another Guild"), false)
 		eq(ns.IsOwnTreasurerMail(), player == "Mail")
-		eq(ns.IsOwnQuaestor(), player == "Tally"); eq(ns.IsOwnHighCouncillor(), player == "Rated")
-		eq(ns.Relay.IsOwnRelay(), player ~= "Ordinary"); eq(ns.Relay.IsOwnSignedRelay(), player ~= "Ordinary")
+		eq(ns.IsOwnQuaestor(), player == "Tally"); eq(ns.IsOwnHighCouncillor(), false, "a family-only login does not establish the council region")
+		local relay = player ~= "Ordinary" and player ~= "Rated"
+		eq(ns.Relay.IsOwnRelay(), relay); eq(ns.Relay.IsOwnSignedRelay(), relay)
 		eq(ns.IsKingCharacter(ns.me), false); eq(ns.IsHighCouncillor(ns.me), false)
 	end
 	c.first = "Rated"; ns.me = ns.PlayerName(); ns.rdb.council.blob = hs .. "~ac"
+	eq(ns.ScopedCouncilNames(), nil, "a changed signature supplies no discovery list")
 	eq(ns.IsOwnHighCouncillor(), false); eq(ns.Relay.IsOwnRelay(), false)
 	ns.rdb.council.blob = hs .. "~ab"; c.faction = "Horde"
 	eq(ns.IsOwnHighCouncillor(), false)
@@ -525,6 +528,41 @@ test("regional identity: learned cross-region census members do not expand a loc
 	eq(ns.rdb.council.blob, text .. "~ab"); eq(ns.db.links.CAMWOWEU1Realm2PvE, "ForeverPvE")
 end)
 
+test("legacy council regions: family-only appointments stay with the original US cohort", function()
+	for _, region in ipairs({ "US", "EU", "AU" }) do
+		local ns = RegionClient(region)
+		local text = "HS1~18~ForeverPvE~Rated Fenn"
+		ns.Sign = { Plausible = function(sig) return sig == "ab" end,
+			Verify = function(bytes, sig) return bytes == text and sig == "ab" end }
+		eq(ns.Workshop.TakeCouncil(text .. "~ab"), true)
+		eq(ns.IsHighCouncillor("Rated Fenn"), region == "US")
+		eq(ns.Relay.IsSignedRelay("Rated Fenn"), region == "US")
+		eq(ns.Relay.IsRelay("Rated Fenn"), region == "US")
+		eq(ns.rdb.council.blob, text .. "~ab")
+	end
+end)
+
+test("legacy council regions: a signed concrete EU scope remains effective on its own subrealms", function()
+	local ns = RegionClient("EU")
+	local text = "HS1~18~CAMWOWEU1Realm1PvE~Rated Fenn"
+	ns.Sign = { Plausible = function(sig) return sig == "ab" end,
+		Verify = function(bytes, sig) return bytes == text and sig == "ab" end }
+	eq(ns.Workshop.TakeCouncil(text .. "~ab"), true)
+	eq(ns.IsHighCouncillor("Rated Fenn-CAMWOWEU2Realm3PvE"), true)
+	eq(ns.Relay.IsSignedRelay("Rated Fenn"), true)
+	eq(ns.IsHighCouncillor("Rated Fenn-CAMWOWUS2Realm3PvE"), false)
+end)
+
+test("legacy council regions: a separately qualified relay retains its explicit region", function()
+	local ns = RegionClient("EU")
+	local text = "HS1~18~ForeverPvE~Rated Fenn-CAMWOWEU1Realm3PvE"
+	ns.Sign = { Plausible = function(sig) return sig == "ab" end,
+		Verify = function(bytes, sig) return bytes == text and sig == "ab" end }
+	eq(ns.Workshop.TakeCouncil(text .. "~ab"), true)
+	eq(ns.Relay.IsSignedRelay("Rated Fenn-CAMWOWEU2Realm5PvE"), true)
+	eq(ns.Relay.IsSignedRelay("Rated Fenn-CAMWOWUS2Realm5PvE"), false)
+end)
+
 test("realm recovery own scope: one rules timer tracks shipped titles and late native scope in TOC order", function()
 	for _, late in ipairs({ false, true }) do
 		local r = { rev = 2, on = true, at = 1796300000, versions = { "1.6.5" } }
@@ -609,7 +647,7 @@ test("realm recovery own census: native RP publication uses first-hand observati
 		.. ";^king^Alliance^Crown Fenn-CAMWOWUS2Realm10RPPvP"
 	local council = "HS1~18~ForeverRPPvP~Council Fenn"
 	ns.db.realms[pvp] = { councilTitles = { at = 18, realm = pvp, depts = {}, blob = otherText .. "~ab" } }
-	ns.db.realms[pvp].council = { at = 18, realm = pvp, names = {}, blob = council .. "~ab" }
+	ns.db.realms[pvp].council = { at = 18, realm = pvp, names = { ["council fenn"] = "Council Fenn" }, blob = council .. "~ab" }
 	ns.Sign.Verify = function(bytes, sig) return (bytes == otherText or bytes == council) and sig == "ab" end
 	c.guid = "Player-6936-00000001"; c:Emit("UNIT_NAME_UPDATE", "player")
 	eq(ns.group, pvp); eq(D.SayGroupDetails(), true)
@@ -619,6 +657,12 @@ test("realm recovery own census: native RP publication uses first-hand observati
 	eq(D.SayGroupDetails(), false); eq(D.CaptureGlobalCensus(), 0)
 	for i, first in ipairs({ "Crown", "Council" }) do
 		c.first = first; ns.me = ns.PlayerName()
+		if first == "Council" then
+			eq(D.CaptureGlobalCensus(), 0, "a legacy councillor needs their own regional identity")
+			c:Chat("Council Fenn-CAMWOWUS2Realm10RPPvP", c.guid)
+			eq(ns.realm, "CAMWOWUS2Realm10RPPvP")
+			setfenv(assert(loadfile(ROOT .. "Olympus/Church.lua")), c.env)("Olympus", ns)
+		end
 		D.SetLocal({ guild = "Olympus Ember", total = 50 + i, online = 8, zones = {} })
 		eq(D.CaptureGlobalCensus(), 1, "signed " .. first .. " can publish the current roster")
 		eq(D.SayGroupDetails(), false, "the author's capsule stays private to its publisher")
