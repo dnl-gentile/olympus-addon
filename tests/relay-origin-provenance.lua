@@ -7,14 +7,18 @@ local TARGET = "New Helper-Realm"
 
 local function World(fn)
 	local saved = { GetChannelName, ns.IsMember, GetGuildInfo, IsInGuild, C_ChatInfo }
+	local dialogs = StaticPopupDialogs
 	local ok, err = pcall(function()
+		-- King, Workshop and Moderation register closures for this simulated client.
+		StaticPopupDialogs = {}
 		GetChannelName = function() return 0 end
 		ns.IsMember = function() return true end
 		IsInGuild = function() return true end
 		GetGuildInfo = function() return "Olympus II", "Member", 3 end
 		fn()
 	end)
-	GetChannelName, ns.IsMember, GetGuildInfo, IsInGuild, C_ChatInfo = unpack(saved)
+	StaticPopupDialogs = dialogs
+	GetChannelName, ns.IsMember, GetGuildInfo, IsInGuild, C_ChatInfo = unpack(saved, 1, 5)
 	if not ok then error(err, 0) end
 end
 local function Client()
@@ -43,6 +47,26 @@ local function Data(c)
 	c.On = on
 	for _, f in ipairs(init) do f() end
 end
+
+test("origin provenance: a simulated login leaves the player's dialog callbacks in place, even when interrupted", function()
+	local dialogs = StaticPopupDialogs
+	local hand, summon, help = dialogs.OLYMPUS_KING_HAND, dialogs.OLYMPUS_KING_SUMMON, dialogs.OLYMPUS_COUNCIL_ASK
+	for _, interrupted in ipairs({ false, true }) do
+		local ok, err = pcall(World, function()
+			local c = Client()
+			assert(loadfile(H.addon .. "Workshop.lua"))("Olympus", c)
+			assert(StaticPopupDialogs.OLYMPUS_KING_HAND ~= hand)
+			assert(StaticPopupDialogs.OLYMPUS_COUNCIL_ASK ~= help)
+			if interrupted then error("interrupted login", 0) end
+		end)
+		eq(ok, not interrupted)
+		if interrupted then eq(err, "interrupted login") end
+		eq(StaticPopupDialogs, dialogs)
+		eq(dialogs.OLYMPUS_KING_HAND, hand)
+		eq(dialogs.OLYMPUS_KING_SUMMON, summon)
+		eq(dialogs.OLYMPUS_COUNCIL_ASK, help)
+	end
+end)
 
 test("origin provenance: unsigned guild forwarding cannot create persistent King's Hands, whole or chunked", function()
 	World(function()
