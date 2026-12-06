@@ -499,9 +499,9 @@ local function Ask(name, now)
 			end
 		end
 	end
-	ns.Comm.Whisper(a.name, probe, "relay elect " .. key, true, false, function(sent, why)
+	ns.Comm.Whisper(a.name, probe, "relay elect " .. key, true, false, function(sent, why, attempted)
 		if answers[key] ~= a then return end
-		if not sent and why == 12 then -- Blizzard reports the target offline.
+		if not sent and why == 12 and attempted ~= false then -- Blizzard answered this probe itself.
 			a.kind, a.at, cache.at = "none", Now(), -math.huge
 			stats.none = stats.none + 1
 			return

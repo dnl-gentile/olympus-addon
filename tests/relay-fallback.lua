@@ -1462,6 +1462,29 @@ test("cold provisional budget: a local send failure refunds the current window's
 	end)
 end)
 
+test("cold provisional budget: a gamepad offline backoff refunds a probe that never reached the wire", function()
+	GamepadStyle(true)
+	World(function(W)
+		local e = Cold(W, "Elector", "Olympus Oak", true)
+		local p = Cold(W, "Amber", "Olympus Birch")
+		local F, send = e.c.RelayFallback, e.chat.SendAddonMessage
+		F.NATIVE_ASKS = 1
+		e.chat.SendAddonMessage = function(prefix, msg, ...)
+			if msg == "QS~1" then return 12 end
+			return send(prefix, msg, ...)
+		end
+		W.As(e, e.c.Comm.Whisper, p.name, "QS~1")
+		W.Flush()
+		Saw(W, e, p.c.me, p.guild)
+		W.As(e, F.Want)
+		W.Flush()
+		eq(#W.Sent(e, "RE~2~P", p.name), 0, "no native probe during the recent offline refusal")
+		W.Advance(F.TICK + 1, 1)
+		eq(#W.Sent(e, "RE~2~P", p.name), 1, "the refunded seat gets a real attempt before the minute ends")
+		eq(W.As(e, F.IsElected, p.c.me), true)
+	end)
+end)
+
 test("cold provisional budget: a delayed failure from last minute cannot refund a new minute's probe", function()
 	World(function(W)
 		local e = Cold(W, "Elector", "Olympus Oak", true)

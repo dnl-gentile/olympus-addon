@@ -6846,6 +6846,54 @@ test("gamepad: the Olympus Accord's quiet not-found line: no chat filter with th
 	NoErrors(A, "the Olympus Accord's quiet line")
 end)
 
+test("gamepad offline whispers: one native refusal settles a same-target burst and preserves recovery", function()
+	local C, ns = Session(true, { surname = "Example" })
+	local A, B = "Offline Example", "Other Example"
+	local calls, result, settled = {}, {}, {}
+	local function Send(_, _, dist, target)
+		if dist ~= "WHISPER" then return 0 end
+		calls[target] = (calls[target] or 0) + 1
+		if result[target] ~= nil then return result[target] end
+		return 0
+	end
+	C.env.C_ChatInfo.SendAddonMessage, C.env.C_ChatInfo.SendAddonMessageLogged = Send, Send
+	local function queue(target, logged)
+		assert(ns.Comm.Whisper(target, "QS~1", nil, false, logged, function(ok, why, ...)
+			settled[#settled + 1] = { ok = ok, why = why, attempted = ..., extraArgs = select("#", ...) }
+		end))
+	end
+	local function drain()
+		for _ = 1, 65 do if ns.Comm.QueueSize() == 0 then break end; ns.Comm.Pump() end
+		eq(ns.Comm.QueueSize(), 0)
+	end
+	result[A], result[B] = 12, 12 -- 71309 ChatConstantsDocumentation, SendAddonMessageResult.TargetOffline.
+	queue(A); queue(B); queue(A, true); queue(A); drain()
+	eq(calls[A], 1, "one call can generate one native offline line for this player")
+	eq(calls[B], 1, "another recipient gets its own native attempt")
+	eq(#settled, 4, "every waiting job completes once")
+	for _, done in ipairs(settled) do eq(done.ok, false); eq(done.why, 12) end
+	eq(settled[1].extraArgs, 0); eq(settled[2].extraArgs, 0, "native completion keeps its two-argument contract")
+	eq(settled[3].attempted, false); eq(settled[4].attempted, false)
+	-- A forwarded sender label cannot replace direct evidence of a recipient coming online.
+	ns.Comm.Inject("WHISPER", A, "QS~1"); queue(A); drain(); eq(calls[A], 1)
+	result[A] = 0
+	C.Fire("CHAT_MSG_ADDON", ns.PREFIX, "QS~1", "WHISPER", A)
+	queue(A); drain(); eq(calls[A], 2); eq(settled[#settled].ok, true)
+	C.Advance(3); queue(B); drain(); eq(calls[B], 2, "a silent peer gets a fresh attempt after the window")
+	C.Switch(false)
+	result[B] = 0; queue(B); drain(); eq(calls[B], 3, "mouse mode sends normally")
+	C.Switch(true)
+	queue(B); drain(); eq(calls[B], 4, "successful send removed the earlier refusal")
+	result[A] = false
+	queue(A); queue(A); drain(); eq(calls[A], 4, "an ambiguous old-client refusal never proves offline")
+	result[A] = 12; queue(A); drain()
+	ns.Comm.RealmChanged()
+	result[A] = 0; queue(A); drain()
+	eq(calls[A], 6, "a previously offline wire address gets a fresh attempt in a new scope")
+	GP.Covers("system-filters")
+	NoErrors(C, "gamepad offline whisper burst")
+end)
+
 -- 1.4.0, the Board's group listings (Groups.lua, the review of PR #62): its sections in Olympus's
 -- own window, drawn and clicked by the player, with the gamepad UI on from the login and across a
 -- switch each way. The quest log's functions (GetNumQuestLogEntries, GetQuestLogTitle, C_QuestLog)
