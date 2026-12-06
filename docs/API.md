@@ -1130,6 +1130,9 @@ if api:Status() == "granted" then ShowTitle(api:GetProfile()) end
 
 ### Local layout editing
 
+The standalone editor is maintained privately and distributed separately. This section
+documents Olympus's public bridge; no editor implementation is included in this repository.
+
 Feature-detect `OlympusAPI.Has("ui.layout-studio")` and use the installed OlympusFxLab addon's registered handle after the player grants it API access. Other handles receive `unauthorized` for every layout method. The bridge changes the appearance of Olympus windows on this installation. The gamepad UI parks the editor. Combat suspends editing. Each window owns its native actions, routing and visibility.
 
 | Handle method | Result |
