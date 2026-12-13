@@ -521,7 +521,10 @@ function ns.InstallLine()
 		or (s.note and ("no, %s %s patch: a note, not told"):format(s.note, s.client)) or "NO"
 	return ("install: problems %s  |  client %s (toc %s, in Olympus.toc: %s; game %s build %s, project %s)  |  realm family %s, group %s"):format(
 		#s.problems > 0 and table.concat(s.problems, ", ") or "none", s.client, tostring(s.toc), listed, s.game, s.build,
-		tostring(s.project or "?"), tostring(s.family or "none"), tostring(s.group or "?"))
+		tostring(s.project or "?"), tostring(s.family or "none"),
+		-- (A census found from this guild's native roster on a shard no map names: Core's RosterFamily.
+		-- Asked safely: this line is written even where the client gives no build info.)
+		tostring(s.group or "?") .. ((ns.OwnScopeSource and select(2, pcall(ns.OwnScopeSource)) == "roster") and " (from the guild roster)" or ""))
 end
 function ns.InstallFilesLine()
 	local s = ns.Install()

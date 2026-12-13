@@ -110,12 +110,65 @@ local function VerificationMode()
 		and type(V) == "table" and not V.missing and type(V.Status) == "function"
 end
 
+-- A shard whose raw realm this client cannot name (Core: the ruleset family alone, ns.OwnForeverFamily).
+-- Approvals are regional and the region is a realm name's, so the program could not be resolved there
+-- and the Chat tab waited for a realm identity that no restart would bring. There the region is read
+-- from this guild's master: the rank-0 row of the fresh native roster, where its GUID's shard has a
+-- listed name of our family (ns.ListedRealmOfGUID). It is native evidence about our own guild alone,
+-- and LocalEnrollment still wants that same character as the approval's guild master. The last fresh
+-- roster's answer is kept for this guild while a roster is read again, so a refresh says "roster", as
+-- on a named shard, and opens nothing. No such row, no region: unresolved, as before. Contributions
+-- keep waiting for the realm itself (VerificationMode).
+local function FamilyOnly()
+	if ns.realm ~= "?" or type(ns.OwnForeverFamily) ~= "function" then return false end
+	local family = ns.OwnForeverFamily()
+	return family ~= nil and family == ns.group
+end
+local master = {} -- { guild, group, realm, full }: this guild's master, of the last fresh roster
+local function MasterRealm()
+	local guild = GetGuildInfo("player")
+	if ns.Secret(nil, guild) or type(guild) ~= "string" or type(ns.ListedRealmOfGUID) ~= "function" then return nil end
+	local roster = ns.Roster and ns.Roster.Fresh and ns.Roster.Fresh()
+	if roster and type(roster.guild) == "string" and ns.Fold(roster.guild) == ns.Fold(guild) then
+		master = { guild = guild, group = ns.group }
+		for _, row in ipairs(roster.members or {}) do
+			if row.rankIndex == 0 and type(row.full) == "string" then
+				local realm = ns.ListedRealmOfGUID(ns.Roster.GuidOf(row.full))
+				if realm and ns.ForeverFamily(realm) == ns.group then master.realm, master.full = realm, row.full end
+				break
+			end
+		end
+	end
+	if master.guild ~= guild or master.group ~= ns.group then return nil end
+	return master.realm, master.full
+end
+local function ScopeRegion()
+	local region = Region(ns.realm)
+	if region ~= "-" or not FamilyOnly() then return region end
+	return Region(MasterRealm())
+end
+local function VerifyLoaded()
+	local V = ns.Verify
+	return type(V) == "table" and not V.missing and type(V.Status) == "function"
+end
+-- Whether approvals can be read here: on a named realm, or on an unnamed shard with a region (above).
+local function Resolved()
+	return VerificationMode() or (FamilyOnly() and VerifyLoaded() and ScopeRegion() ~= "-")
+end
+-- A scope found from the guild roster is new with that rule and starts strict: the program is in
+-- force there even while no region resolves it, so nothing shared opens unapproved. A shard of the
+-- shipped family map keeps what it had (in force only once resolved).
+local function EnrollmentMode()
+	if Resolved() then return true end
+	return FamilyOnly() and VerifyLoaded() and type(ns.OwnScopeSource) == "function" and ns.OwnScopeSource() == "roster"
+end
+
 local function Same(a, b)
 	return type(a) == "string" and type(b) == "string" and ns.Fold(a) == ns.Fold(b)
 end
 
 local function VerifiedEnrollment(guild, at)
-	if not VerificationMode() or ns.IsRemovedGuild(guild) or (ns.Data.NetOff and ns.Data.NetOff(guild)) then return nil end
+	if not EnrollmentMode() or ns.IsRemovedGuild(guild) or (ns.Data.NetOff and ns.Data.NetOff(guild)) then return nil end
 	local now = Clock()
 	at = at or now
 	if type(at) ~= "number" or at ~= at or at > now then return nil end
@@ -130,12 +183,18 @@ local function VerifiedEnrollment(guild, at)
 			if row.rankIndex == 0 then caretaker = row.full; break end
 		end
 	end
-	if caretaker and not Character(caretaker, ns.group, Region(ns.realm)) then return nil end
+	local region = ScopeRegion()
+	-- (On an unnamed shard a roster name carries no realm: our own master's is its listed shard's.)
+	if caretaker and Region(ns.realm) == "-" and not caretaker:find("-", 1, true) then
+		local realm, master = MasterRealm()
+		if realm and Same(master, caretaker) then caretaker = caretaker .. "-" .. realm end
+	end
+	if caretaker and not Character(caretaker, ns.group, region) then return nil end
 	return { guild = guild, caretaker = caretaker, verified = true, primary = ns.IsKingGuild(guild) == true }
 end
 
 local function KnownRank(name, guild)
-	if not Character(name, ns.group, Region(ns.realm)) then return nil end
+	if not Character(name, ns.group, ScopeRegion()) then return nil end
 	local roster = ns.Roster.Fresh()
 	if roster and Same(roster.guild, guild) then return ns.Roster.RankOf(name) end
 	local D = ns.Data
@@ -165,9 +224,12 @@ function Program.RememberPolicy()
 	State(contributions)
 end
 
+-- (The Chat tab: on a shard without a raw realm, whether its approvals can be read at all.)
+function Program.Resolved() return Resolved() end
+
 function Program.Active()
 	local active, _, _, legacy = State(enrollment)
-	return legacy and active == true or (not legacy and VerificationMode()) or false
+	return legacy and active == true or (not legacy and EnrollmentMode()) or false
 end
 
 -- Returns rollout-active, followed by whether the current signed policy enables new contributions.
@@ -252,7 +314,7 @@ function Program.EnrollmentRevision()
 	local _, _, revision, legacy = State(enrollment)
 	-- Shared wire epoch, independent of how many approval records each peer has.
 	-- VERIFY_CHANGED invalidates queued proofs and capacity observations.
-	if not legacy and VerificationMode() then return 2 end
+	if not legacy and EnrollmentMode() then return 2 end
 	return revision
 end
 

@@ -157,6 +157,32 @@ local function ConflictingId(read, id)
 	return type(value) == "number" and value ~= 0 and value ~= id
 end
 
+-- A shard this client cannot name still has a ruleset, and this guild's native roster can show it.
+-- Forever guilds share one ruleset (Blizzard article 24315821, the rule the shipped family map rests
+-- on) and every roster row carries its member's GUID. Where ROSTER_FAMILY_MIN guildmates or more play
+-- on shards with a listed name or family, and all of those are of one family, this character's shard
+-- is of that family. Only this client's own roster is read: no peer's word enters. The observation is
+-- kept by server id (db.rosterFamilies) so the next login has its census at once, and it is dropped,
+-- never marked, when a roster shows two families: a raw observation of the realm itself always wins.
+ns.ROSTER_FAMILY_MIN = 2
+local function ListedRealm(id)
+	local realm = id and ((ns.FOREVER_REALMS_BY_ID and ns.FOREVER_REALMS_BY_ID[id])
+		or (ns.FOREVER_DIRECTORY_REALMS_BY_ID and ns.FOREVER_DIRECTORY_REALMS_BY_ID[id])) or nil
+	return ForeverRealmName(realm) and realm or nil
+end
+-- The listed realm of a native player GUID's server (a guildmate's roster row), for the modules that
+-- need one character's region. nil for a shard no list names, and for anything that is no player GUID.
+function ns.ListedRealmOfGUID(guid)
+	guid = NativeString(guid)
+	local id = guid and tonumber(guid:match("^Player%-([1-9]%d*)%-%x+$"))
+	return ListedRealm(id)
+end
+local function RosterFamily(id)
+	local db = ns.db
+	local kept = id and type(db) == "table" and type(db.rosterFamilies) == "table" and db.rosterFamilies[id] or nil
+	return type(kept) == "string" and kept:match("^Forever%a+$") and kept or nil
+end
+
 local function RememberNativeRealm(id, realm)
 	local db = ns.db
 	if not id or not ForeverRealmName(realm) or type(db) ~= "table" then return end
@@ -238,16 +264,37 @@ local function NativeIdentity()
 		return own, coarse, guid
 	end
 	if coarse then return "?", coarse, guid end -- a past character claim cannot identify this native server
-	local debts = ns.Debts
-	local claim = type(debts) == "table" and type(debts.OwnClaimName) == "function" and debts.OwnClaimName()
-	local previous = type(claim) == "string" and ns.RealmOf(claim)
-	if not ForeverRealmName(previous) then return "?" end
-	local first, surname = UnitFullName("player")
-	if issecretvalue and (issecretvalue(first) or issecretvalue(surname)) then return "?" end
-	if type(first) ~= "string" then return "?" end
-	local short = ns.ShortName(claim):lower()
-	if first:lower() == short or (type(surname) == "string" and (first .. " " .. surname):lower() == short) then return previous end
-	return "?"
+	local function OwnClaim()
+		local debts = ns.Debts
+		local claim = type(debts) == "table" and type(debts.OwnClaimName) == "function" and debts.OwnClaimName()
+		local previous = type(claim) == "string" and ns.RealmOf(claim)
+		if not ForeverRealmName(previous) then return nil end
+		local first, surname = UnitFullName("player")
+		if issecretvalue and (issecretvalue(first) or issecretvalue(surname)) then return nil end
+		if type(first) ~= "string" then return nil end
+		local short = ns.ShortName(claim):lower()
+		if first:lower() == short or (type(surname) == "string" and (first .. " " .. surname):lower() == short) then return previous end
+	end
+	local claimed = OwnClaim()
+	if claimed then return claimed end
+	-- A shard no shipped map names: its family from this guild's native roster (RosterFamily, above).
+	-- The pre-launch directory's name for the shard is taken only where that native family agrees with
+	-- it; else the family alone, as for the shards of the family map, and no raw realm is invented.
+	local family = RosterFamily(id)
+	if not family then return "?" end
+	local listed = ns.FOREVER_DIRECTORY_REALMS_BY_ID and ns.FOREVER_DIRECTORY_REALMS_BY_ID[id]
+	if ForeverRealmName(listed) and ForeverFamily(listed) == family then return listed, nil, guid end
+	return "?", family, guid
+end
+-- Where this character's scope comes from when no shipped map gave it: "roster" (this guild's native
+-- roster: RosterFamily), else nil. For /oly bug.
+function ns.OwnScopeSource()
+	if not ForeverClient() then return nil end
+	local id = NativeServerId()
+	if not id or (ns.FOREVER_REALMS_BY_ID and ns.FOREVER_REALMS_BY_ID[id]) or ObservedFamily(id) then return nil end
+	local family = RosterFamily(id)
+	if not family or ns.group ~= family then return nil end
+	return "roster"
 end
 
 function ns.CurrentRealm()
@@ -3024,8 +3071,43 @@ local function ObserveOwnRosterRealm()
 	for i = 1, count do Observe(i) end
 end
 
+-- The family of a shard no shipped map names, from this guild's roster (RosterFamily, at the top).
+-- Kept when ROSTER_FAMILY_MIN guildmates on listed shards agree and this character's own row is in the
+-- roster read; dropped when one roster shows two families; left as it is by a roster that shows too
+-- little (still loading, a small guild), so a scope once found does not come and go.
+local function ObserveRosterFamily()
+	if not ForeverClient() or not GetNumGuildMembers or not GetGuildRosterInfo or type(ns.db) ~= "table" then return end
+	local id, guid = NativeServerId()
+	if not id or (ns.FOREVER_REALMS_BY_ID and ns.FOREVER_REALMS_BY_ID[id]) or ObservedFamily(id) then return end
+	local count = GetNumGuildMembers()
+	if SecretNative(count) or type(count) ~= "number" or count < 1 then return end
+	local family, agree, own = nil, 0, false
+	for i = 1, count do
+		local _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, rowGUID = GetGuildRosterInfo(i)
+		rowGUID = NativeString(rowGUID)
+		if rowGUID and rowGUID == guid then
+			own = true
+		elseif rowGUID then
+			local sid = tonumber(rowGUID:match("^Player%-([1-9]%d*)%-%x+$"))
+			local theirs = sid and (ForeverFamily(ListedRealm(sid)) or ObservedFamily(sid)) or nil
+			if theirs then
+				if family and family ~= theirs then family = false; break end
+				family, agree = theirs, agree + 1
+			end
+		end
+	end
+	local db = ns.db
+	if family == false then
+		if type(db.rosterFamilies) == "table" then db.rosterFamilies[id] = nil end
+	elseif own and family and agree >= ns.ROSTER_FAMILY_MIN then
+		if type(db.rosterFamilies) ~= "table" then db.rosterFamilies = {} end
+		db.rosterFamilies[id] = family
+	end
+end
+
 ns.RegisterEvent("GUILD_ROSTER_UPDATE", function()
 	ObserveOwnRosterRealm()
+	ObserveRosterFamily()
 	NativeIdentityChanged()
 end)
 ns.RegisterEvent("UNIT_NAME_UPDATE", function(unit) if unit == "player" then NativeIdentityChanged() end end)

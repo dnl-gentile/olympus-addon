@@ -28,6 +28,21 @@ On an unlisted shard, a qualified native guild roster row for the player's exact
 character name can identify the raw realm after login. Another player's row cannot. A
 conflict between independent native observations should leave the identity unresolved.
 
+## A shard no map names
+
+Needs a character whose `/oly bug` shows `realm: = ?` with a `guid=` that is not in
+`Olympus/RealmIdentityData.lua`, in an Olympus guild with at least two members on listed shards.
+
+1. Log in and wait for the guild roster. `/oly bug` should show the guild's ruleset as the census
+   group, followed by `(from the guild roster)`, and the census should rebuild. The realm stays `?`
+   unless the shard is in the pre-launch directory list, where it becomes that name.
+2. Log out and in again: the census group is there before the roster loads.
+3. With a guild master on a listed shard and an existing approval, the Chat tab opens and an
+   ordinary member can use [Olympus] but not the Captains or Lords rooms. A pending or revoked
+   guild sees its status and has no access, as on a named shard.
+4. With a guild master on a shard no list names, the Chat tab keeps "Waiting for your realm
+   identity" and `/ol` is refused.
+
 ## Olympus 1.6.2 live check
 
 Close and reopen Forever on a character whose role tabs disappeared on build 71037. Use `/oly bug` and check that realm is a named Forever realm and census is its existing ruleset group, with the prior signed lists held. Open the Church or High Council tab belonging to that character and confirm the prior assignments. Keep a character on another ruleset separate. A prior signed claim for this exact character can recover IDs outside the shipped native map. Unknown IDs with neither a native observation nor a valid prior own claim remain unknown.

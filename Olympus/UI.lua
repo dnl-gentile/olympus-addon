@@ -839,7 +839,13 @@ function UI.ChatAccess()
 	if not ns.IsMember() then return "member", ns.MembersOnlyText() end
 	local function Reason(code, key) return code, rawget(L, key) or L.RESTART_NEEDED end
 	if not ChatPaneReady() then return Reason("restart", "RESTART_NEEDED") end
-	if ns.realm == "?" or ns.group == "?" then return Reason("identity", "CHAT_ACCESS_IDENTITY") end
+	-- An unnamed shard whose ruleset family is native keeps the conversation while the program can be
+	-- resolved there (FederationProgram.Resolved: this guild's master on a listed shard). Every check
+	-- below still applies to it; with no family, or no region for the program, it waits as before.
+	local program = ns.FederationProgram
+	if ns.group == "?" or (ns.realm == "?" and not (program and type(program.Resolved) == "function" and program.Resolved() == true)) then
+		return Reason("identity", "CHAT_ACCESS_IDENTITY")
+	end
 	if ns.SharedToolsHere() then return nil end
 	local guild = GetGuildInfo("player")
 	if ns.Secret(nil, guild) or type(guild) ~= "string" then return Reason("roster", "CHAT_ACCESS_ROSTER") end
