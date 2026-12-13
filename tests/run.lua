@@ -46765,6 +46765,100 @@ end)
 
 -- (1.1 review: a skill up was sent CHANGED_GAP, 2 minutes, after the last listing: a crafter
 -- levelling put one on the channel every 2 minutes. It now waits LIST_GAP, 10 minutes.)
+test("crafters re-list: the board offers an explicit way back after Not now, without asking again or listing before the click", function()
+	WithCraft(function(w, Cr)
+		Cr.Opened()
+		StaticPopupDialogs.OLYMPUS_CRAFTER_LIST.OnCancel(nil, "197", "clicked")
+		Cr.Reset()
+		Cr.Opened()
+		eq(Cr.Choices()["197"], false)
+		eq(#w.dialogs, 1, "the saved refusal is respected")
+		eq(#w.sent, 0, "reading the profession or board is not consent")
+		local action
+		for _, line in ipairs(Cr.Lines()) do
+			if line.id == "crafter-list-self" then action = line end
+		end
+		assert(action and type(action.onClick) == "function", "unlisted player can re-list from the board")
+		assert(action.right:find(ns.L.CRAFTER_RELIST, 1, true), "the action explains that it lists our professions")
+		eq(#w.sent, 0)
+		action.onClick()
+		eq(Cr.Choices()["197"], true)
+		eq(w.sent[1], "CHANNEL W1~Olympus II~197:Tailoring:245:300:3")
+	end)
+end)
+
+test("crafters re-list: an explicit withdrawal can be reversed on the board in Olympus's own gamepad UI", function()
+	WithCraft(function(w, Cr)
+		Cr.Opened()
+		Cr.Choose("197", true)
+		Cr.Choose(nil, false)
+		Cr.Reset()
+		w.gamepad = true
+		Cr.Opened()
+		eq(Cr.Choices()["197"], false)
+		local before = #w.sent
+		local action
+		for _, line in ipairs(Cr.Lines()) do
+			if line.id == "crafter-list-self" then action = line end
+		end
+		assert(action and action.onClick, "withdrawn crafter can re-list without a slash command")
+		eq(#w.sent, before, "no automatic re-list on reload or board open")
+		action.onClick()
+		eq(Cr.Choices()["197"], true)
+		eq(#w.sent, before + 1)
+		eq(#w.chat, 0); eq(#w.tells, 0, "no game chat box is opened")
+	end)
+end)
+
+test("crafters re-list: listing one profession does not hide the opt-in for another declined profession", function()
+	WithCraft(function(w, Cr)
+		Cr.Opened()
+		Cr.Choose("197", true)
+		w.era()
+		Cr.Opened()
+		Cr.Choose("Blacksmithing", false)
+		local action
+		for _, line in ipairs(Cr.Lines()) do
+			if line.id == "crafter-list-self" then action = line end
+		end
+		assert(action and action.onClick, "partially listed crafter can opt in the remaining profession")
+		eq(Cr.Choices()["197"], true); eq(Cr.Choices().Blacksmithing, false)
+		action.onClick()
+		eq(Cr.Choices()["197"], true); eq(Cr.Choices().Blacksmithing, true)
+		eq(#Cr.Listed(), 2)
+		for _, line in ipairs(Cr.Lines()) do
+			assert(line.id ~= "crafter-list-self", "no redundant opt-in once every profession is listed")
+		end
+	end)
+end)
+
+test("crafters re-list: no read profession means no publish action, and a stale action rechecks access", function()
+	WithCraft(function(w, Cr)
+		local function Action()
+			for _, line in ipairs(Cr.Lines()) do
+				if line.id == "crafter-list-self" then return line end
+			end
+		end
+		eq(Action(), nil, "first read a profession before offering publication")
+		Cr.Opened()
+		Cr.Choose("197", false)
+		local action = Action()
+		assert(action and action.onClick, "read profession has an opt-in action")
+		local allowed = ns.SharedToolsHere
+		-- Model access disappearing after the row was drawn; exercise Choose's real guard.
+		ns.SharedToolsHere = function() return false end
+		local ok, err = pcall(function()
+			eq(Action(), nil, "blocked board does not offer publishing")
+			action.onClick()
+			eq(Cr.Choices()["197"], false, "the stale row cannot bypass current access")
+			eq(#w.sent, 0)
+			eq(w.printed[#w.printed], ns.L.FEDERATION_TOOLS_LOCKED)
+		end)
+		ns.SharedToolsHere = allowed
+		if not ok then error(err, 0) end
+	end)
+end)
+
 test("1.1 crafters (#24): the yes lists the profession on the channel (name, guild, skill, how many recipes); repeated every 45 minutes; a skill up at most each 10 minutes", function()
 	WithCraft(function(w, Cr)
 		Cr.Opened()

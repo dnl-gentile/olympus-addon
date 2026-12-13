@@ -2163,8 +2163,12 @@ whisper to a named crafter (`/oly craft`).
 - When you open one of your professions, Olympus reads it (its skill, and the recipes you know:
   their recipe and item ids, never a specialization tree) and asks once, in a window of its own,
   whether to list it. With your yes the board of every Olympus player of your realm and faction
-  shows you: your name, guild, that profession and its skill. `/oly crafter off` takes you off at
-  once; `/oly crafter on` lists every profession read again.
+  shows you: your name, guild, that profession and its skill. **Take me off** (or `/oly crafter off`)
+  stops listing your professions and sends a removal. **Not now** is remembered across logins;
+  opening the profession again does not ask again. After either choice, **List my professions**
+  on the Crafters board (or `/oly crafter on`) deliberately lists every profession already read
+  on this character. Listing still requires access to the shared tools; the button does not
+  change your guild's approval or participation.
 - **Ask who can make an item**: shift-click it after `/oly craft` (or type part of its name). The
   crafters listed who know its recipe answer by whisper, automatically; the page shows
   who can, with their skill and the item, and a click whispers one of them. (The tab's
