@@ -67054,6 +67054,9 @@ assert(loadfile(ROOT .. "tests/quiet-filter-recovery.lua"))(ns, test, eq)
 print("tests/chat-tab-access.lua")
 assert(loadfile(ROOT .. "tests/chat-tab-access.lua"))(ns, test, eq, { WithUI = WithUI, LoadUI = LoadUI })
 
+print("tests/chat-denial-reasons.lua")
+assert(loadfile(ROOT .. "tests/chat-denial-reasons.lua"))(ns, test, eq)
+
 print("tests/slayer-letter-safety.lua")
 assert(loadfile(ROOT .. "tests/slayer-letter-safety.lua"))(ns, test, eq, { WithUI = WithUI })
 

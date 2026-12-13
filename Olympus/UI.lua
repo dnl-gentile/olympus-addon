@@ -840,29 +840,7 @@ function UI.ChatAccess()
 	local function Reason(code, key) return code, rawget(L, key) or L.RESTART_NEEDED end
 	if not ChatPaneReady() then return Reason("restart", "RESTART_NEEDED") end
 	if ns.realm == "?" or ns.group == "?" then return Reason("identity", "CHAT_ACCESS_IDENTITY") end
-	if ns.SharedToolsHere() then return nil end
-	local guild = GetGuildInfo("player")
-	if ns.Secret(nil, guild) or type(guild) ~= "string" then return Reason("roster", "CHAT_ACCESS_ROSTER") end
-	local D, P, V, F = ns.Data, ns.FederationProgram, ns.Verify, ns.FederationFugitives
-	if (D and D.NetOff and D.NetOff(guild))
-		or (F and type(F.Suspended) == "function" and F.Suspended(guild)) then
-		return Reason("suspended", "CHAT_ACCESS_SUSPENDED")
-	end
-	-- A native snapshot still loading does not invalidate an approval or ask anyone to repeat it.
-	if P and P.IsEnrolled(guild) then
-		if not ns.Roster.Fresh() then return Reason("roster", "CHAT_ACCESS_ROSTER") end
-		return Reason("leadership", "CHAT_ACCESS_LEADERSHIP")
-	end
-	if V and not V.missing and type(V.Status) == "function" then
-		local status, info = V.Status(guild)
-		if info and info.revoked then return Reason("revoked", "CHAT_ACCESS_REVOKED") end
-		if info and info.lapsed then
-			if not ns.Roster.Fresh() then return Reason("roster", "CHAT_ACCESS_ROSTER") end
-			return Reason("leadership", "CHAT_ACCESS_LEADERSHIP")
-		end
-		if status ~= "verified" and status ~= "exempt" then return Reason("pending", "CHAT_ACCESS_PENDING") end
-	end
-	return Reason("policy", "CHAT_ACCESS_POLICY")
+	return ns.SharedToolsDenial()
 end
 
 -- Where the Chat tab's parts go in window `f`, from its look's numbers (offsets from its corners):
