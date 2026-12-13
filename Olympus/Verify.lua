@@ -243,11 +243,19 @@ local function TimeField(v)
 end
 
 -- The same person: the same name, on the same realm group (Forever's names are one per group).
+-- (On a shard without a raw realm, Core's family alone, a name that carries no realm is one of our own
+-- family: the native roster gives the guild master so, and an approval names him with his realm.)
+local function GroupOfName(name)
+	local realm = ns.RealmOf(name)
+	if realm then return ns.GroupOf(realm) end
+	if ns.realm == "?" then return (ns.OwnForeverFamily and ns.OwnForeverFamily()) or "?" end
+	return ns.GroupOf(ns.realm)
+end
 local function SamePerson(a, b)
 	if type(a) ~= "string" or type(b) ~= "string" then return false end
 	a, b = ns.FullName(a), ns.FullName(b)
 	if Key(ns.ShortName(a)) ~= Key(ns.ShortName(b)) then return false end
-	return ns.GroupOf(ns.RealmOf(a) or ns.realm) == ns.GroupOf(ns.RealmOf(b) or ns.realm)
+	return GroupOfName(a) == GroupOfName(b)
 end
 Verify.SamePerson = SamePerson
 

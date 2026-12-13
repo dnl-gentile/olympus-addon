@@ -920,3 +920,220 @@ test("realm recovery late contradiction: an unresolved Forever shard cannot conf
 	beta:Emit("ADDON_LOADED", "Olympus"); beta:Emit("PLAYER_LOGIN")
 	eq(beta.ns.TreasurerPins()[1], beta.ns.me)
 end)
+
+---------------------------------------------------------------------------
+-- An unnamed shard: the family from this guild's native roster, the directory's name where that
+-- family agrees with it, and the Chat tab while the program can be resolved (#127, #132, #134, #136:
+-- a shard no shipped map named left its players without census and without chat).
+---------------------------------------------------------------------------
+
+-- The native guild roster as Core reads it: a name in field 1, a GUID in field 17.
+local function Rows(c, list)
+	c.env.GetNumGuildMembers = function() return #list end
+	c.env.GetGuildRosterInfo = function(i)
+		local row = list[i]
+		if row then return row[1], nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil, row[2] end
+	end
+end
+
+-- Fails before: an unlisted shard stayed "?" whatever the roster showed.
+test("realm recovery roster family: an unlisted shard takes its family from this guild's native roster, keeps it for the next login and invents no realm", function()
+	local unknown, pve, pvp = {}, {}, {}
+	local c = Client({ realms = { ["?"] = unknown, ForeverPvE = pve, ForeverPvP = pvp } })
+	local ns = c.ns
+	c:Emit("ADDON_LOADED", "Olympus"); c:Emit("PLAYER_LOGIN")
+	eq(ns.realm, "?"); eq(ns.group, "?"); eq(ns.OwnScopeSource(), nil)
+	local own = { "Lida Fenn", c.guid }
+	-- One guildmate on a listed shard is not enough, nor are any number on shards no list names.
+	Rows(c, { own, { "Mate One", "Player-6794-00000002" }, { "Mate Far", "Player-7999-00000003" }, { "Mate Off", "Player-7998-00000004" } })
+	c:Emit("GUILD_ROSTER_UPDATE")
+	eq(ns.group, "?"); eq(ns.db.rosterFamilies, nil)
+	-- Without this character's own row the roster is not known to be this character's guild.
+	Rows(c, { { "Mate One", "Player-6794-00000002" }, { "Mate Two", "Player-6929-00000005" } })
+	c:Emit("GUILD_ROSTER_UPDATE")
+	eq(ns.group, "?"); eq(ns.db.rosterFamilies, nil)
+	-- Two guildmates on listed shards of one family (a shipped pair and a directory pair count alike).
+	Rows(c, { own, { "Mate One", "Player-6794-00000002" }, { "Mate Two", "Player-6929-00000005" }, { "Mate Far", "Player-7999-00000003" } })
+	c:Emit("GUILD_ROSTER_UPDATE")
+	eq(ns.group, "ForeverPvE"); eq(ns.realm, "?"); eq(ns.rdb, pve); eq(ns.me, "Lida Fenn")
+	eq(ns.OwnForeverFamily(), "ForeverPvE"); eq(ns.OwnScopeSource(), "roster")
+	eq(ns.db.rosterFamilies[8999], "ForeverPvE"); eq(ns.db.nativeRealmNames, nil, "a family is no realm name")
+	eq(ns.RealmScopeReady(), true); eq(ns.RealmIdentityReady(), false)
+	eq(c:Count("INIT"), 1); eq(c:Count("LOGIN"), 1); eq(c:Count("REALM_IDENTITY_CHANGED"), 1)
+	-- A roster that shows too little (still loading) leaves the scope where it is.
+	Rows(c, { own })
+	c:Emit("GUILD_ROSTER_UPDATE")
+	Rows(c, {})
+	c:Emit("GUILD_ROSTER_UPDATE")
+	eq(ns.group, "ForeverPvE"); eq(ns.db.rosterFamilies[8999], "ForeverPvE"); eq(c:Count("REALM_IDENTITY_CHANGED"), 1)
+	-- Another player's chat line, whatever its stamp, says nothing of our shard.
+	c:Chat("Other Player-CAMWOWUS1Realm6PvP", "Player-8999-00000009")
+	eq(ns.group, "ForeverPvE"); eq(ns.realm, "?")
+	-- A native realm ID that disagrees with the GUID fails closed, and comes back when it no longer does.
+	c.env.GetNativeRealmID = function() return 6796 end
+	c:Emit("UNIT_NAME_UPDATE", "player")
+	eq(ns.group, "?"); eq(ns.OwnForeverFamily(), nil); eq(ns.rdb, unknown)
+	c.env.GetNativeRealmID = function() return 0 end
+	c:Emit("UNIT_NAME_UPDATE", "player")
+	eq(ns.group, "ForeverPvE"); eq(ns.rdb, pve)
+	-- One roster with two families: the observation is dropped, not marked.
+	Rows(c, { own, { "Mate One", "Player-6794-00000002" }, { "Mate Two", "Player-6929-00000005" }, { "Mate Odd", "Player-6924-00000006" } })
+	c:Emit("GUILD_ROSTER_UPDATE")
+	eq(ns.group, "?"); eq(ns.db.rosterFamilies[8999], nil); eq(ns.db.nativeRealmNames, nil)
+	Rows(c, { own, { "Mate One", "Player-6794-00000002" }, { "Mate Two", "Player-6929-00000005" } })
+	c:Emit("GUILD_ROSTER_UPDATE")
+	eq(ns.group, "ForeverPvE")
+	-- A raw realm this client observes itself always wins, of whatever family, and marks nothing.
+	c.profileRealm = REALM
+	c:Emit("UNIT_NAME_UPDATE", "player")
+	eq(ns.realm, REALM); eq(ns.group, "ForeverPvP"); eq(ns.db.nativeRealmNames[8999], REALM); eq(ns.OwnScopeSource(), nil)
+
+	-- The next login has its census before any roster arrives.
+	local again = Client({ rosterFamilies = { [8999] = "ForeverPvE" }, realms = { ["?"] = {}, ForeverPvE = pve } })
+	again:Emit("ADDON_LOADED", "Olympus")
+	eq(again.ns.group, "ForeverPvE"); eq(again.ns.realm, "?"); eq(again.ns.rdb, pve)
+	again:Emit("PLAYER_LOGIN")
+	eq(again:Count("INIT"), 1); eq(again:Count("LOGIN"), 1)
+	-- A kept value that is no family is not one.
+	for _, bad in ipairs({ "ForeverPvE2", "PvE", 7, true }) do
+		local odd = Client({ rosterFamilies = { [8999] = bad } })
+		odd:Emit("ADDON_LOADED", "Olympus")
+		eq(odd.ns.group, "?")
+	end
+	-- A secret GUID in a row is no evidence.
+	local shy = Client()
+	shy:Emit("ADDON_LOADED", "Olympus"); shy:Emit("PLAYER_LOGIN")
+	Rows(shy, { { "Lida Fenn", shy.guid }, { "Mate One", "Player-6794-00000002" }, { "Mate Two", "Player-6929-00000005" } })
+	shy.env.issecretvalue = function(value) return value == "Player-6929-00000005" end
+	shy:Emit("GUILD_ROSTER_UPDATE")
+	eq(shy.ns.group, "?"); eq(shy.ns.db.rosterFamilies, nil)
+end)
+
+-- Fails before: no directory names; a PvP shard but 6924 was "?" for good.
+test("realm recovery directory: a pre-launch directory name is taken only where this guild's native roster shows its family, and never over an observation", function()
+	local ns0 = Client().ns
+	local D, shipped, families = ns0.FOREVER_DIRECTORY_REALMS_BY_ID, ns0.FOREVER_REALMS_BY_ID, ns0.FOREVER_OWN_FAMILY_BY_ID
+	local seen, n = {}, 0
+	for id, realm in pairs(shipped) do seen[realm] = id end
+	for id, realm in pairs(D) do
+		n = n + 1
+		eq(shipped[id], nil, id .. ": a shard is in one list")
+		assert(realm:match("^CAMWOW%u%u%d+Realm%d+%a+$"), realm)
+		eq(seen[realm], nil, realm .. ": one ID for a realm"); seen[realm] = id
+		if families[id] then eq(families[id], "Forever" .. realm:match("(%a+)$"), id .. ": the native family agrees with the directory") end
+	end
+	eq(n, 15, "the US/AU player realms no client reported")
+	eq(ns0.ListedRealmOfGUID("Player-6930-0000000A"), "CAMWOWUS2Realm4PvP")
+	eq(ns0.ListedRealmOfGUID("Player-6929-0000000A"), "CAMWOWUS2Realm3PvE")
+	for _, bad in ipairs({ "Player-7999-0000000A", "Creature-0-6930-0-1-1-0000000001", "Player-0-0000000A", "", 6930 }) do
+		eq(ns0.ListedRealmOfGUID(bad), nil)
+	end
+
+	local pvp, pve = {}, {}
+	local c = Client({ realms = { ForeverPvP = pvp, ForeverPvE = pve } })
+	local ns = c.ns
+	c.guid = "Player-6930-00000001"
+	local own = { "Lida Fenn", c.guid }
+	c:Emit("ADDON_LOADED", "Olympus"); c:Emit("PLAYER_LOGIN")
+	eq(ns.realm, "?"); eq(ns.group, "?", "the directory alone names nothing")
+	Rows(c, { own, { "Mate One", "Player-6924-00000002" }, { "Mate Two", "Player-6798-00000003" } })
+	c:Emit("GUILD_ROSTER_UPDATE")
+	eq(ns.realm, "CAMWOWUS2Realm4PvP"); eq(ns.group, "ForeverPvP"); eq(ns.rdb, pvp)
+	eq(ns.me, "Lida Fenn-CAMWOWUS2Realm4PvP"); eq(ns.RealmIdentityReady(), true)
+	eq(ns.db.nativeRealmNames, nil, "a directory entry never poses as a local observation")
+	eq(ns.db.rosterFamilies[6930], "ForeverPvP")
+	-- An observed raw realm replaces the directory's.
+	c.profileRealm = "CAMWOWUS2Realm12PvP"
+	c:Emit("UNIT_NAME_UPDATE", "player")
+	eq(ns.realm, "CAMWOWUS2Realm12PvP"); eq(ns.db.nativeRealmNames[6930], "CAMWOWUS2Realm12PvP")
+
+	-- A roster of another family than the directory's name: the native family, and no realm.
+	local d = Client({ realms = { ForeverPvP = {}, ForeverPvE = pve } })
+	d.guid = "Player-6930-00000001"
+	d:Emit("ADDON_LOADED", "Olympus"); d:Emit("PLAYER_LOGIN")
+	Rows(d, { { "Lida Fenn", d.guid }, { "Mate One", "Player-6794-00000002" }, { "Mate Two", "Player-6929-00000003" } })
+	d:Emit("GUILD_ROSTER_UPDATE")
+	eq(d.ns.realm, "?"); eq(d.ns.group, "ForeverPvE"); eq(d.ns.rdb, pve)
+
+	-- A shard of the family map keeps the family alone, as before, whatever the directory calls it.
+	local rp = Client()
+	rp.guid = "Player-6928-00000001"
+	rp:Emit("ADDON_LOADED", "Olympus")
+	eq(rp.ns.realm, "?"); eq(rp.ns.group, "ForeverRP"); eq(rp.ns.OwnScopeSource(), nil)
+end)
+
+-- Fails before: the Chat tab said "Waiting for your realm identity" on every shard without a raw realm.
+test("realm recovery unnamed shard chat: the family from the roster and the guild master's listed shard resolve the program, and approval, roster and revocation still decide", function()
+	local model = assert(loadfile(ROOT .. "tests/gamepad.lua"))("--debug")
+	local MASTER = "Player-6929-00000002"
+	for _, pad in ipairs({ false, true }) do
+		local function Session(masterGUID)
+			return model.Session(pad, { surname = "Forrest", realmFrom = function() return "" end,
+				setup = function(state)
+					state.now = 1795000000
+					state.units.player.guid = "Player-7100-00000001"
+					state.units.player.rankIndex = 4
+					state.env.GetRealmID = function() return 0 end
+					state.env.GetNativeRealmID = function() return 0 end
+					state.env.GetPlayerInfoByGUID = function() return nil end
+					state.roster = {
+						{ "Tester Forrest", "Member", 4, 60, "Warrior", "Elwynn Forest", "", "", true, 0, "WARRIOR", [17] = "Player-7100-00000001" },
+						{ "Zeusmaster Moss", "Leader", 0, 60, "Mage", "Stormwind City", "", "", true, 0, "MAGE", [17] = masterGUID },
+						{ "Third Member", "Member", 4, 60, "Priest", "Stormwind City", "", "", true, 0, "PRIEST", [17] = "Player-6794-00000003" },
+						{ "Fourth Member", "Member", 4, 60, "Rogue", "Stormwind City", "", "", true, 0, "ROGUE", [17] = "Player-6931-00000004" },
+					}
+					state.env.GetGuildRosterInfo = function(i)
+						local m = state.roster[i]
+						if m then return unpack(m, 1, 17) end
+					end
+				end })
+		end
+		local c, ns = Session(MASTER)
+		eq(ns.realm, "?"); eq(ns.group, "ForeverPvE"); eq(ns.OwnForeverFamily(), "ForeverPvE")
+		eq(ns.me, "Tester Forrest"); eq(ns.OwnScopeSource(), "roster")
+		eq(ns.RealmIdentityReady(), false); assert(ns.Roster.Fresh())
+		eq(ns.FederationProgram.Active(), true, "the program is resolved in the guild master's region")
+		eq(ns.UI.ChatAccess(), "pending"); eq(ns.Channels.CanUse("A"), false)
+		local guild = c.units.player.guild
+		local gm = "Zeusmaster Moss-CAMWOWUS2Realm3PvE"
+		local approval = { k = "A", at = c.now - 5, guild = guild, gm = gm, by = "Council Witness-CAMWOWUS2Realm3PvE" }
+		ns.rdb.verify = { list = { [ns.Fold(guild)] = approval } }
+		eq(ns.Verify.Status(guild), "verified")
+		eq(ns.FederationProgram.LocalEnrollment(), guild); eq(ns.UI.ChatAccess(), nil)
+		eq(ns.Channels.CanUse("A"), true); eq(ns.Channels.CanUse("C"), false); eq(ns.Channels.CanUse("L"), false)
+		assert(ns.ChatWindow.Open("A")); c.Switch(not pad); c.Advance(1)
+		eq(ns.UI.ChatAccess(), nil)
+		-- The same checks as on a named shard.
+		ns.Roster.complete = false
+		eq(ns.UI.ChatAccess(), "roster", "a roster being read again says so, and opens nothing")
+		eq(ns.Channels.CanUse("A"), false); eq(ns.FederationProgram.Active(), true)
+		ns.Roster.complete = true
+		eq(ns.UI.ChatAccess(), nil); eq(ns.Channels.CanUse("A"), true)
+		approval.k = "R"
+		eq(ns.UI.ChatAccess(), "revoked"); eq(ns.Channels.CanUse("A"), false)
+		approval.k = "A"
+		eq(ns.UI.ChatAccess(), nil)
+		-- An approval of another region's guild master is not this guild's.
+		approval.gm = "Zeusmaster Moss-CAMWOWAU1Realm1PvE"
+		eq(ns.FederationProgram.LocalEnrollment(), nil); eq(ns.Channels.CanUse("A"), false)
+		assert(ns.UI.ChatAccess() ~= nil)
+		approval.gm = gm
+		-- Contributions keep waiting for the realm itself.
+		local active, grant = ns.FederationProgram.ContributionsPolicy()
+		eq(active, false); eq(grant, false)
+
+		-- A guild master on a shard no list names: no region, and the tab waits as before.
+		local far, farNs = Session("Player-7101-00000002")
+		eq(farNs.realm, "?"); eq(farNs.group, "ForeverPvE")
+		eq(farNs.FederationProgram.Resolved(), false)
+		eq(farNs.FederationProgram.Active(), true, "a scope from the roster starts strict")
+		eq(farNs.UI.ChatAccess(), "identity")
+		local _, text = farNs.UI.ChatAccess()
+		eq(text, farNs.L.CHAT_ACCESS_IDENTITY)
+		farNs.rdb.verify = { list = { [farNs.Fold(far.units.player.guild)] = { k = "A", at = far.now - 5, guild = far.units.player.guild,
+			gm = "Zeusmaster Moss-CAMWOWUS2Realm3PvE", by = "Council Witness-CAMWOWUS2Realm3PvE" } } }
+		eq(farNs.FederationProgram.LocalEnrollment(), nil); eq(farNs.Channels.CanUse("A"), false)
+		local sent, why = farNs.Channels.Send("A", "must remain blocked")
+		eq(sent, false); eq(why, "federation")
+	end
+end)
