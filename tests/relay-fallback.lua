@@ -285,10 +285,147 @@ local function Elect(W, all, list)
 	local first = { list[1], list[2], list[3] }
 	for _, n in ipairs(all) do eq(W.Elected(n), table.concat(first, ","), n.name .. " elected the list's first three") end
 end
+
+-- Provisional relays carry census snapshots, not other players' chat. A successful
+-- whisper to one cannot complete a chat send that this carrier will never forward.
+test("fallback chat route: an elected census-only relay holds chat for an official relay, while our guild hears it once", function()
+	World(function(W)
+		GetChannelName = function() return 0 end
+		local ps = Provisional(W)
+		local writer = W.Node("Chat Writer", "Olympus Writer", { registrant = true })
+		local mate = W.Node("Chat Mate", writer.guild)
+		local reader = W.Node("Chat Reader", "Olympus Reader", { registrant = true })
+		local own, other = Watch(mate, { "M1" }), Watch(reader, { "M1" })
+		Elect(W, { ps[1], ps[2], ps[3], writer, reader })
+		local word, calls = "M1~A~Olympus Writer~31~~a chat line", {}
+		W.As(writer, writer.c.Comm.SendChat, word, function(sent, why) calls[#calls + 1] = { sent, why } end)
+		W.Flush()
+		eq(#W.Sent(writer, "RL~L~M1~"), 0, "no logged chat is sent into a census-only carrier")
+		eq(#calls, 0, "the chat's send result waits for a capable route")
+		eq((own("M1", word)), 1, "our guild's immediate copy remains")
+		eq((other("M1", word)), 0)
+		eq(writer.c.Relay.Stats().pending, 1)
+		local official = W.Node(SIG1, "Olympus Official")
+		W.As(reader, reader.deliver, "WHISPER", official.c.me, "RY~")
+		W.As(reader, reader.c.Relay.Register, true)
+		W.Flush()
+		W.As(writer, writer.deliver, "WHISPER", official.c.me, "RY~")
+		W.Flush()
+		eq(#calls, 1); eq(calls[1][1], true, "the send completes when the official relay's whisper leaves")
+		eq((other("M1", word)), 1, "the official relay actually forwards to another guild")
+		eq((own("M1", word)), 1, "the waiting route does not repeat our guild copy")
+		eq(#W.Sent(writer, "RL~L~M1~", official.name), 1)
+		eq(writer.c.Relay.Stats().pending, 0)
+		eq(#W.channel, 0)
+	end)
+end)
+
+test("fallback chat route: a live census-only relay cannot keep chat pending past its original deadline", function()
+	World(function(W)
+		GetChannelName = function() return 0 end
+		local ps = Provisional(W)
+		local writer = W.Node("Waiting Writer", "Olympus Waiting", { registrant = true })
+		Elect(W, ps)
+		W.GiveList(writer, PROV)
+		local calls = {}
+		W.As(writer, writer.c.Comm.SendChat, "M1~A~Olympus Waiting~41~~waiting", function(sent, why)
+			calls[#calls + 1] = { sent, why }
+		end)
+		W.Flush()
+		eq(#W.Sent(writer, "RL~P~RP~"), 2, "official relays are tried before provisional service")
+		W.Advance(writer.c.Relay.PING_WAIT + 2, 1)
+		eq(W.Elected(writer), table.concat(PROV, ","))
+		eq(#calls, 0, "official timeout cannot flush chat into an elected provisional relay")
+		W.Advance(HOLD - 80, 10)
+		eq(#calls, 0, "still held before its original deadline")
+		W.Advance(80, 10)
+		eq(#calls, 1); eq(calls[1][1], false); eq(calls[1][2], "norelay")
+		W.Advance(90, 10)
+		eq(#calls, 1, "expiry completes once")
+		eq(#W.Sent(writer, "RL~L~M1~"), 0)
+		eq(writer.c.Relay.Stats().pending, 0)
+	end)
+end)
+
+test("fallback chat route: a serving provisional relay keeps its own chat waiting and rechecks its producer guard", function()
+	World(function(W)
+		GetChannelName = function() return 0 end
+		local ps = Provisional(W)
+		Elect(W, ps)
+		local writer = ps[1]
+		local calls, allowed = {}, true
+		local parts = { "M1~A~Olympus Prov 1~51~~first", "M1~A~Olympus Prov 1~52~~second" }
+		W.As(writer, writer.c.Relay.Out, parts, true, function(sent, why) calls[#calls + 1] = { sent, why } end,
+			nil, true, { guard = function() return allowed, "permission" end })
+		W.Flush()
+		eq(#calls, 0, "provisional self is not a capable chat route")
+		eq(writer.c.Relay.Stats().pending, 1)
+		allowed = false
+		local official = W.Node(SIG1, "Olympus Official")
+		W.As(writer, writer.deliver, "WHISPER", official.c.me, "RY~")
+		W.Flush()
+		eq(#calls, 1); eq(calls[1][1], false); eq(calls[1][2], "permission")
+		eq(#W.Sent(writer, "RL~L~M1~"), 0, "lost permission blocks both parts before an official send")
+		eq(writer.c.Relay.Stats().pending, 0)
+	end)
+end)
+
+test("fallback chat route: an official acknowledgement after the deadline cannot release expired chat", function()
+	World(function(W)
+		local ps = Provisional(W)
+		local writer = W.Node("Late Chat Writer", "Olympus Late Chat", { registrant = true })
+		Elect(W, { ps[1], ps[2], ps[3], writer })
+		local calls = {}
+		W.As(writer, writer.c.Comm.SendChat, "M1~A~Olympus Late Chat~71~~expired", function(sent, why)
+			calls[#calls + 1] = { sent, why }
+		end)
+		W.Flush()
+		-- Between the original deadline and the next 31-second hold timer.
+		W.now = W.now + HOLD + 1
+		for _, n in ipairs(W.nodes) do n.c.clock = W.now end
+		local official = W.Node(SIG1, "Olympus Official")
+		W.As(writer, writer.deliver, "WHISPER", official.c.me, "RY~")
+		W.Flush()
+		eq(#calls, 1); eq(calls[1][1], false); eq(calls[1][2], "norelay")
+		eq(#W.Sent(writer, "RL~L~M1~"), 0, "an expired line never enters the recovered route")
+		eq(writer.c.Relay.Stats().pending, 0)
+	end)
+end)
+
 local function CensusReport(W, guild, total)
 	return { guild = guild, total = total, online = 4, zones = {}, classes = {}, levels = { 0, 0, 0, 0, 0, 0, 0 },
 		leader = "", from = "Realm", st = math.floor(W.now), faction = "Alliance" }
 end
+
+test("fallback chat route: waiting chat leaves provisional census reports and witnessed snapshots flowing", function()
+	World(function(W)
+		GetChannelName = function() return 0 end
+		local ps = Provisional(W, { census = true })
+		local writer = W.Node("Census Writer", "Olympus Census Writer", { registrant = true })
+		local reader = W.Node("Census Reader", "Olympus Census Reader", { registrant = true, census = true })
+		Elect(W, { ps[1], ps[2], ps[3], writer, reader })
+		W.As(reader, reader.c.Relay.Register, true)
+		W.Flush()
+		local calls = 0
+		W.As(writer, writer.c.Comm.SendChat, "M1~A~Olympus Census Writer~61~~still waiting", function() calls = calls + 1 end)
+		W.Flush()
+		eq(calls, 0)
+		W.As(writer, writer.c.Comm.Broadcast, CensusReport(W, writer.guild, 60))
+		W.Flush()
+		local holders = {}
+		for _, p in ipairs(ps) do
+			if p.c.rdb.guilds[writer.guild] then holders[#holders + 1] = p end
+		end
+		eq(#holders, 2, "chat waiting does not keep the report from its two provisional observers")
+		for _, p in ipairs(holders) do W.As(p, p.c.Data.SendGlobalCensus) end
+		W.Flush()
+		eq(reader.c.Data.GlobalWitnesses(writer.guild), 2, "both snapshots still reach another guild")
+		eq(calls, 0, "census service does not complete the waiting chat")
+		eq(writer.c.Relay.Stats().pending, 1)
+		eq(#W.Sent(writer, "RL~L~M1~"), 0)
+		eq(#W.channel, 0)
+	end)
+end)
 
 test("1.5.5 fallback: a guild's census report reaches two provisional relays first-hand; a receiver counts its row once two provisional snapshots agree, never from one", function()
 	World(function(W)

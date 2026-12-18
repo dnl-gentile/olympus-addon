@@ -520,7 +520,8 @@ local function Newer(key)
 	local f = Relay.AtLeast
 	return type(f) == "function" and f(relayVersion[key], Relay.PREFER_VERSION) == true
 end
-function Relay.Pick()
+-- Logged player text needs a relay that forwards it; provisional relays carry census alone.
+function Relay.Pick(logged)
 	if not Relay.On() then return nil end
 	local now = Now()
 	local F = Fallback()
@@ -530,7 +531,7 @@ function Relay.Pick()
 	end
 	local mine = ns.ShortName(ns.me or "")
 	if Relay.IsOwnRelay() then return Picked(mine, true, "self") end
-	if F and F.Serving() then return Picked(mine, true, "provisional self") end
+	if not logged and F and F.Serving() then return Picked(mine, true, "provisional self") end
 	local seed = Lower(GetGuildInfo and GetGuildInfo("player") or ns.me or "") .. "#" .. tostring(math.floor(now / Relay.PICK_WINDOW))
 	local function From(pool) return pool[(Hash(seed) % #pool) + 1] end
 	local pin = Pinned()
@@ -557,7 +558,7 @@ function Relay.Pick()
 	if #signed > 0 then return Picked(From(signed), true, "signed") end
 	if #pins > 0 then return Picked(From(pins), true, "unsigned pin") end
 	if #live > 0 then return Picked(From(live), false, "not answered yet") end
-	if F then
+	if not logged and F then
 		local elected = F.Elected(now)
 		if #elected > 0 then return Picked(From(elected), true, "provisional") end
 	end
@@ -711,10 +712,13 @@ local function Flush(anyway)
 	local F = Fallback()
 	if F and type(F.Answered) == "function" then ns.SafeCall("relay fallback", F.Answered) end
 	if flushing or #pending == 0 then return end
+	-- A census-only relay may be ready while chat still waits. Its repeated flushes
+	-- and an acknowledgement arriving after the deadline must not revive that chat.
+	Expire(Now())
+	if #pending == 0 then return end
 	local relay, sure = Relay.Pick()
 	if not sure then
 		if anyway then
-			Expire(Now())
 			if #pending > 0 then LookForRelay(relay == nil) end
 		end
 		return
@@ -960,7 +964,7 @@ function Relay.Out(parts, logged, done, key, urgent, options, anyway, at, copied
 			OwnGuild(parts[1], nil, key, urgent, options)
 		end
 	end
-	local relay, sure = Relay.Pick()
+	local relay, sure = Relay.Pick(logged)
 	if relay and not anyway then CrownToRelays(parts, relay) end
 	-- (1.4.5) A chat line reaches the sender's own guild at once, over GUILD, as hop 3 from himself,
 	-- whatever the relays do (one dead, none answered yet): guildmates take it once (Seen), and
