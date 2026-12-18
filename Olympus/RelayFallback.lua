@@ -49,6 +49,7 @@ F.NATIVE_MAX = 64         -- recent Who observations, session only
 F.NATIVE_PER_GUILD = 6    -- leave room for other guilds in a large Who result
 F.NATIVE_FOR = 900
 F.NATIVE_ASKS = 6         -- new native probes per minute; a refused local send does not spend one
+F.NATIVE_VERSION = "1.6.6" -- native v2 probes first appeared in this version
 F.DISSENT_WINDOW = 1800   -- two strikes within this leave a provisional relay out
 F.DISSENT_STRIKES = 2
 F.IDLE_FOR = 600          -- a provisional relay nobody asked or registered with this long stops serving
@@ -116,7 +117,9 @@ local function Fresh(a, now)
 	if a.kind == "wait" then return true end
 	if a.kind == "Y" then
 		if Key(a.name) == Key(ns.me) then return serving ~= nil end
-		return now - math.max(a.at, R.AnsweredAt(a.name) or -math.huge) < R.VERIFIED_FOR
+		local answered = a.heartbeat
+		if not a.v2 then answered = R.AnsweredAt(a.name) end
+		return now - math.max(a.at, answered or -math.huge) < R.VERIFIED_FOR
 	end
 	return now - a.at < R.DEAD_FOR
 end
@@ -155,6 +158,23 @@ local function PositiveNative(name, now)
 	local a = answers[Key(name)]
 	return a and a.native and a.kind == "Y" and Fresh(a, now) and NativeName(a.native) ~= nil
 		and not ns.Relay.IsLeftOut(a.name) and not Quarantined(a.name)
+end
+local function RenewedNative(name, now)
+	local a = answers[Key(name)]
+	return a and a.v2 and a.heartbeat ~= nil and PositiveNative(name, now)
+end
+-- Called before Relay records its short-name ping stamp. Only an existing v2
+-- lease's exact native address and compatible version can renew that lease.
+function F.Heartbeat(sender, version)
+	local R, now = ns.Relay, Now()
+	local a = answers[Key(sender)]
+	if not a or not a.v2 or a.kind ~= "Y" or not Fresh(a, now) or not ns.IsMember()
+		or (ns.QuietPresence and ns.QuietPresence()) or R.IsLeftOut(a.name) or Quarantined(sender)
+		or not R.AtLeast(version, F.NATIVE_VERSION) then return false end
+	local full = NativeName(sender)
+	if not full or Lower(full) ~= Lower(a.native) then return false end
+	a.heartbeat = now
+	return true
 end
 -- Use a plain whisper locally, and the server's qualified address across sub-realms.
 local function Address(name)
@@ -237,7 +257,7 @@ local function NativeCandidates(now, day, seen)
 		end
 	end
 	for k, entry in pairs(native) do
-		if now < entry.at or now - entry.at >= F.NATIVE_FOR then native[k] = nil
+		if now < entry.at or (now - entry.at >= F.NATIVE_FOR and not RenewedNative(entry.name, now)) then native[k] = nil
 		else Consider(NativeName(entry.name), entry.guild) end
 	end
 	local peers = ns.Comm.Peers()
@@ -272,7 +292,8 @@ local function Rendezvous(now)
 	table.sort(list, function(a, b) if a.score ~= b.score then return a.score < b.score end return a.name < b.name end)
 	cache.native = {}
 	for key, answer in pairs(answers) do
-		if answer.native and answer.kind ~= "wait" and now - answer.at >= math.max(F.NATIVE_FOR, ns.Relay.VERIFIED_FOR, ns.Relay.DEAD_FOR) then
+		if answer.native and answer.kind ~= "wait" and now - answer.at >= math.max(F.NATIVE_FOR, ns.Relay.VERIFIED_FOR, ns.Relay.DEAD_FOR)
+			and not RenewedNative(answer.name, now) then
 			answers[key] = nil
 		end
 	end
@@ -508,6 +529,7 @@ local function Ask(name, now)
 			end
 		end
 	end
+	a.v2 = probe == "RE~2~P"
 	ns.Comm.Whisper(a.name, probe, "relay elect " .. key, true, false, function(sent, why, attempted)
 		if answers[key] ~= a then return end
 		if not sent and why == 12 and attempted ~= false then -- Blizzard answered this probe itself.
@@ -765,9 +787,11 @@ function F.HandleIn(dist, sender, text)
 	local own = origin == ns.me
 	if not own then serving.last = now end
 	if body == "RP~" then
-		if not own then
+		if not own and MayRevealPresence() then
 			R.Quiet(sender)
-			ns.Comm.Whisper(sender, "RY~", "relay ack:" .. sender, true)
+			local version = R.VersionOf(ns.VERSION)
+			if version then ns.Comm.Whisper(sender, "RY~" .. version, "relay ack:" .. sender, true, false, nil,
+				{ guard = MayRevealPresence }) end
 		end
 		return true
 	end

@@ -3265,6 +3265,8 @@ function Relay.HandleAck(dist, sender, text)
 	if dist ~= "WHISPER" or not Relay.RegionAllows(sender) then return false end
 	local named = tostring(text):match("^RY~(.*)$")
 	if not named then return false end
+	local F = Fallback()
+	if F and type(F.Heartbeat) == "function" then F.Heartbeat(sender, named) end
 	local key = ns.ShortName(sender):lower()
 	if not verified[key] then ns.Log("relay: %s answers", tostring(sender)) end
 	verified[key] = Now()

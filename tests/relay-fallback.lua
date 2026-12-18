@@ -1450,6 +1450,87 @@ test("cold provisional rendezvous recovery: historical rows retain their existin
 		eq(table.concat(first, ","), "Recent First,Recent Second", "historical candidates retain precedence without a positive native answer")
 	end)
 end)
+test("cold provisional heartbeat recovery: a renewed native route survives discovery expiry and expires without another answer", function()
+	World(function(W)
+		local n = Cold(W, "Elector", "Olympus Oak", true)
+		local peer = Cold(W, "Reachable", "Olympus Birch")
+		local F, R = n.c.RelayFallback, n.c.Relay
+		Saw(W, n, peer.c.me, peer.guild)
+		W.Advance(1)
+		eq(W.As(n, F.IsElected, peer.c.me), true)
+		-- Keep the peer serving until the next normal ping, without another Who
+		-- or party observation. The heartbeat traverses both real addon handlers.
+		W.Advance(R.DEAD_FOR / 2, 10)
+		W.As(n, n.c.Comm.Whisper, peer.name, "RL~P~RR~" .. n.guild, "heartbeat registration", true)
+		W.Flush()
+		W.Advance(R.DEAD_FOR / 2, 10)
+		W.As(n, n.c.Comm.Whisper, peer.name, "RL~P~RP~", "heartbeat ping", true)
+		W.Flush()
+		local answered = W.now
+		eq(R.AnsweredAt(peer.c.me), answered, "the native route's actual ping reply renewed its lease")
+		W.Advance(F.NATIVE_FOR - R.DEAD_FOR + 65, 5)
+		eq(W.As(n, F.IsElected, peer.c.me), true, "a fresh heartbeat survives the original native observation and yes")
+		eq(#W.Sent(n, "RE~2~P", peer.name), 1, "a still-answered route needs no new discovery probe")
+		W.connected = function(from, to) return from ~= peer and to ~= peer end
+		W.Advance(R.VERIFIED_FOR - (W.now - answered) + 65, 5)
+		eq(W.As(n, F.IsElected, peer.c.me), false, "no later answer cannot retain the route indefinitely")
+		eq(#W.Sent(n, "RE~2~P", peer.name), 1, "an expired sighting cannot restart native discovery")
+	end)
+end)
+test("cold provisional heartbeat recovery: namesakes, old or missing versions, quarantine and negative leases cannot renew native discovery", function()
+	for _, case in ipairs({
+		{ realm = "CAMWOWEU2Realm1PvP", version = "1.6.6" },
+		{ realm = "CAMWOWEU1Realm1RP", version = "1.6.6" },
+		{ realm = "CAMWOWUS1Realm1PvP", version = "1.6.6" },
+		{ realm = EU, version = "1.6.5" }, { realm = EU, version = "" },
+		{ realm = EU, version = "modified" }, { realm = EU, version = "1.6.6", quarantined = true },
+		{ realm = EU, version = "1.6.6", refused = true },
+	}) do
+		World(function(W)
+			local n = Cold(W, "Elector", "Olympus Oak", true)
+			local peer = Cold(W, "Reachable", "Olympus Birch")
+			local F, R = n.c.RelayFallback, n.c.Relay
+			Saw(W, n, peer.c.me, peer.guild)
+			W.Advance(1)
+			eq(W.As(n, F.IsElected, peer.c.me), true)
+			W.Advance(R.DEAD_FOR, 10)
+			if case.refused then W.As(n, n.deliver, "WHISPER", peer.c.me, "RE~1~N") end
+			if case.quarantined then
+				n.c.Builds = { Quarantined = function(name) return ns.ShortName(name) == peer.name end,
+					Heard = function() end, Passes = function() return false end }
+			end
+			W.As(n, n.deliver, "WHISPER", peer.name .. "-" .. case.realm, "RY~" .. case.version)
+			W.Advance(F.NATIVE_FOR - R.DEAD_FOR + 65, 5)
+			eq(W.As(n, F.IsElected, peer.c.me), false, "no qualified compatible positive lease was renewed")
+			W.As(n, n.deliver, "WHISPER", peer.c.me, "RY~1.6.6")
+			eq(W.As(n, F.IsElected, peer.c.me), false, "a late heartbeat cannot revive expired native discovery")
+		end)
+	end
+end)
+test("cold provisional heartbeat recovery: a serving candidate that goes quiet leaves its native lease unrenewed", function()
+	World(function(W)
+		local n = Cold(W, "Elector", "Olympus Oak", true)
+		local peer = Cold(W, "Reachable", "Olympus Birch")
+		local F, R = n.c.RelayFallback, n.c.Relay
+		Saw(W, n, peer.c.me, peer.guild)
+		W.Advance(1)
+		W.Advance(R.DEAD_FOR / 2, 10)
+		W.As(n, n.c.Comm.Whisper, peer.name, "RL~P~RR~" .. n.guild, "quiet heartbeat registration", true)
+		W.Flush()
+		W.Advance(R.DEAD_FOR / 2, 10)
+		peer.c.QuietPresence = function() return true end
+		W.As(n, n.c.Comm.Whisper, peer.name, "RL~P~RP~", "quiet heartbeat ping", true)
+		W.Flush()
+		eq(#W.Sent(peer, "RY~", n.name), 0, "a quiet serving candidate sends no ping acknowledgement")
+		peer.c.QuietPresence = function() return false end
+		W.As(peer, peer.c.RelayFallback.HandleIn, "WHISPER", n.c.me, "RL~P~RP~")
+		peer.c.QuietPresence = function() return true end
+		W.Flush()
+		eq(#W.Sent(peer, "RY~", n.name), 0, "quiet mode also cancels an acknowledgement still in the send queue")
+		W.Advance(F.NATIVE_FOR - R.DEAD_FOR + 65, 5)
+		eq(W.As(n, F.IsElected, peer.c.me), false, "quiet presence does not retain the discovery lease")
+	end)
+end)
 test("cold provisional: two guilds discover seats without saved routes and two independent snapshots count a report", function()
 	World(function(W)
 		local a = Cold(W, "Amber", "Olympus Amber", true)
