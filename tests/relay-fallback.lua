@@ -1369,6 +1369,87 @@ end
 local function Saw(W, node, name, guild)
 	if node.saw then W.As(node, node.saw, name, guild) end
 end
+test("cold provisional rendezvous recovery: silent recent reporters yield bounded seats to a fresh native route through their retry", function()
+	World(function(W)
+		local n = Cold(W, "Elector", "Olympus Oak", true)
+		local peer = Cold(W, "Reachable", "Olympus Birch")
+		local F, R = n.c.RelayFallback, n.c.Relay
+		for i = 1, F.RENDEZVOUS_TOP do
+			local guild = "Olympus Missing " .. i
+			n.c.rdb.guilds[guild] = { guild = guild, reporterFull = "Missing" .. i .. "-" .. EU, t = W.now }
+		end
+		Saw(W, n, peer.c.me, peer.guild)
+		Saw(W, n, "Foreign-CAMWOWUS1Realm1PvP", "Olympus Foreign")
+		Saw(W, n, "Other-CAMWOWEU1Realm1RP", "Olympus Other")
+		W.As(n, F.Want)
+		W.Flush()
+		eq(#W.Sent(n, "RE~2~P", peer.name), 0, "an unproven native sighting does not displace the historical candidates")
+		for _ = 1, 40 do
+			W.Advance(5, 1)
+			assert(#W.As(n, F.Candidates) <= F.RENDEZVOUS_TOP, "recovery keeps the existing candidate bound")
+		end
+		eq(#W.Sent(n, "RE~2~P", peer.name), 1, "timed-out reporters leave room for the native probe")
+		eq(#W.Sent(n, "RE~1~P", peer.name), 0, "native discovery never downgrades its question")
+		eq(W.As(n, F.IsElected, peer.c.me), true)
+		eq(#W.Sent(n, "RE~", "Foreign") + #W.Sent(n, "RE~", "Other"), 0, "fresh foreign sightings do not extend the route")
+		for i = 1, F.RENDEZVOUS_TOP do
+			eq(#W.Sent(n, "RE~1~P", "Missing" .. i), 1, "a silence keeps its normal negative cache")
+		end
+		-- Fresh native evidence and the elected route survive the historical reporters'
+		-- next attempts. A retry is not positive evidence displacing a working route.
+		local retryAt = R.DEAD_FOR + R.PING_WAIT + 75 -- the candidate cache refreshes within a minute
+		for _ = 1, math.ceil((retryAt - 200) / 5) do
+			Saw(W, n, peer.c.me, peer.guild)
+			W.Advance(5, 1)
+			eq(W.As(n, F.IsElected, peer.c.me), true, "historical retries retain the positively answered native seat")
+			assert(#W.As(n, F.Candidates) <= F.RENDEZVOUS_TOP)
+		end
+		local retried = false
+		for i = 1, F.RENDEZVOUS_TOP do
+			if #W.Sent(n, "RE~1~P", "Missing" .. i) >= 2 then retried = true end
+		end
+		eq(retried, true, "historical candidates still receive bounded retries")
+		eq(#W.channel, 0)
+	end)
+end)
+test("cold provisional rendezvous recovery: an offline or quarantined historical representative cannot suppress the same guild's native alternate", function()
+	World(function(W)
+		local n = Cold(W, "Elector", "Olympus Oak", true)
+		local peer = Cold(W, "Reachable", "Olympus Birch")
+		local F, R = n.c.RelayFallback, n.c.Relay
+		for i = 1, F.RENDEZVOUS_TOP do
+			local guild = i == 1 and peer.guild or "Olympus Missing " .. i
+			n.c.rdb.guilds[guild] = { guild = guild, reporterFull = "Missing" .. i .. "-" .. EU, t = W.now }
+			W.As(n, R.LeaveOut, "Missing" .. i, "offline")
+		end
+		n.c.Builds = { Quarantined = function(name) return ns.ShortName(name) == "Quarantined" end }
+		n.c.rdb.guilds["Olympus Quarantined"] = { guild = "Olympus Quarantined", reporterFull = "Quarantined-" .. EU, t = W.now }
+		Saw(W, n, "Quarantined-" .. EU, "Olympus Quarantined")
+		Saw(W, n, peer.c.me, peer.guild)
+		W.Advance(5, 1)
+		eq(W.As(n, F.IsElected, peer.c.me), true, "an offline reporter's guild can supply a reachable native alternate")
+		eq(#W.Sent(n, "RE~1~P"), 0, "left-out and quarantined reporters are not probed")
+		eq(#W.Sent(n, "RE~", "Quarantined"), 0)
+		peer.c.QuietPresence = function() return true end
+		W.As(n, R.Reset)
+		Saw(W, n, peer.c.me, peer.guild)
+		W.Advance(R.PING_WAIT + 10, 1)
+		eq(W.As(n, F.IsElected, peer.c.me), false, "native recovery still requires a non-quiet peer's answer")
+	end)
+end)
+test("cold provisional rendezvous recovery: historical rows retain their existing order and are not deduplicated by guild metadata", function()
+	World(function(W)
+		local n = Cold(W, "Elector", "Olympus Oak", true)
+		local F = n.c.RelayFallback
+		for _, name in ipairs({ "Recent First", "Recent Second" }) do
+			n.c.rdb.guilds[name] = { guild = "Olympus Same", reporterFull = name .. "-" .. EU, t = W.now }
+		end
+		Saw(W, n, "Native-" .. EU, "Olympus Native")
+		local candidates = W.As(n, F.Candidates)
+		local first = { candidates[1], candidates[2] }; table.sort(first)
+		eq(table.concat(first, ","), "Recent First,Recent Second", "historical candidates retain precedence without a positive native answer")
+	end)
+end)
 test("cold provisional: two guilds discover seats without saved routes and two independent snapshots count a report", function()
 	World(function(W)
 		local a = Cold(W, "Amber", "Olympus Amber", true)

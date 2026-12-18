@@ -109,6 +109,17 @@ local function Census(key, default)
 	local v = type(D) == "table" and tonumber(D[key]) or nil
 	return v or default
 end
+-- An answer still good: waits close only in their send's timeout; a yes follows
+-- its own answer or a later ping. Our own yes holds only while we still serve.
+local function Fresh(a, now)
+	local R = ns.Relay
+	if a.kind == "wait" then return true end
+	if a.kind == "Y" then
+		if Key(a.name) == Key(ns.me) then return serving ~= nil end
+		return now - math.max(a.at, R.AnsweredAt(a.name) or -math.huge) < R.VERIFIED_FOR
+	end
+	return now - a.at < R.DEAD_FOR
+end
 
 ---------------------------------------------------------------------------
 -- Candidates
@@ -137,6 +148,13 @@ local function NativeName(name)
 	if not realm or not region or R.RegionOf(realm) ~= region or ns.ForeverFamily(realm) ~= family then return end
 	local short = Short(full)
 	if short ~= "" and #short <= NAME_MAX and not full:find("[~,|%c]") then return full end
+end
+-- A working native route keeps a seat when historical reporters become due for
+-- another probe. A sighting alone is never enough, nor an old or foreign answer.
+local function PositiveNative(name, now)
+	local a = answers[Key(name)]
+	return a and a.native and a.kind == "Y" and Fresh(a, now) and NativeName(a.native) ~= nil
+		and not ns.Relay.IsLeftOut(a.name) and not Quarantined(a.name)
 end
 -- Use a plain whisper locally, and the server's qualified address across sub-realms.
 local function Address(name)
@@ -196,16 +214,16 @@ local function ObserveGroup(now)
 	end
 end
 
-local function NativeCandidates(now, day, list, seen, guilds)
+local function NativeCandidates(now, day, seen)
 	local R = ns.Relay
 	local mine = NativeName(ns.me)
-	if not mine or not ns.IsMember() then return end
+	if not mine or not ns.IsMember() then return {} end
 	if not R.SignedAnswered(now) then ObserveGroup(now) end
 	local localGuild = Lower(GetGuildInfo and GetGuildInfo("player"))
 	local best, official = {}, {}
 	for _, name in ipairs(R.Names(true)) do official[Key(name)] = true end
 	local function Consider(full, guild, heard)
-		if not full or guild == "" or guilds[guild] then return end
+		if not full or guild == "" then return end
 		local key = Key(full)
 		local a = answers[key]
 		if seen[key] or official[key] or R.IsLeftOut(full) or Quarantined(full) then return end
@@ -215,7 +233,7 @@ local function NativeCandidates(now, day, list, seen, guilds)
 		local old = best[guild]
 		if not old or (heard and not old.heard)
 			or (heard == old.heard and (score < old.score or (score == old.score and full < old.name))) then
-			best[guild] = { name = full, score = score, heard = heard }
+			best[guild] = { name = full, guild = guild, score = score, heard = heard, native = full }
 		end
 	end
 	for k, entry in pairs(native) do
@@ -229,18 +247,12 @@ local function NativeCandidates(now, day, list, seen, guilds)
 	local order = {}
 	for _, candidate in pairs(best) do order[#order + 1] = candidate end
 	table.sort(order, function(a, b) if a.score ~= b.score then return a.score < b.score end return a.name < b.name end)
-	for _, candidate in ipairs(order) do
-		if #list >= F.RENDEZVOUS_TOP then break end
-		local key = Key(candidate.name)
-		if not seen[key] then
-			list[#list + 1], seen[key], cache.native[key] = Address(candidate.name), true, candidate.name
-		end
-	end
+	return order
 end
 -- The reporters our census heard within a day, the first RENDEZVOUS_TOP by a hash of
 -- the name and the day (two clients that heard the same reporters ask the same ones).
 local function Rendezvous(now)
-	local list, seen, represented = {}, {}, {}
+	local list, seen = {}, {}
 	local day = math.floor(now / 86400)
 	local guilds = ns.rdb and ns.rdb.guilds
 	for guild, g in pairs(type(guilds) == "table" and guilds or {}) do
@@ -248,25 +260,37 @@ local function Rendezvous(now)
 		local short = type(who) == "string" and Short(who) or ""
 		local key = short:lower()
 		local R = ns.Relay
+		local a = answers[key]
+		local refused = a and (a.kind == "none" or a.kind == "N") and Fresh(a, now)
 		if short ~= "" and not seen[key] and #short <= NAME_MAX and not short:find("[~,|%c]")
 			and now - (tonumber(g.t) or 0) <= F.RENDEZVOUS_FOR and not R.IsRelay(short)
-			and ScopedPeer(who) then
+			and ScopedPeer(who) and not R.IsLeftOut(who) and not Quarantined(who) and not refused then
 			seen[key] = true
 			list[#list + 1] = { name = short, guild = Lower(g.guild or guild), score = Hash(key .. "#" .. day) }
 		end
 	end
 	table.sort(list, function(a, b) if a.score ~= b.score then return a.score < b.score end return a.name < b.name end)
-	local out = {}
-	for i = 1, math.min(#list, F.RENDEZVOUS_TOP) do
-		out[i], represented[list[i].guild] = list[i].name, true
-	end
 	cache.native = {}
 	for key, answer in pairs(answers) do
 		if answer.native and answer.kind ~= "wait" and now - answer.at >= math.max(F.NATIVE_FOR, ns.Relay.VERIFIED_FOR, ns.Relay.DEAD_FOR) then
 			answers[key] = nil
 		end
 	end
-	if #out < F.RENDEZVOUS_TOP then NativeCandidates(now, day, out, seen, represented) end
+	-- Merge before the cap: failed historical probes must not occupy all twelve
+	-- places, and their next retry must not displace a still-answered native route.
+	-- Without that positive native answer the historical order remains first.
+	for _, candidate in ipairs(NativeCandidates(now, day, seen)) do list[#list + 1] = candidate end
+	local out, chosen, represented = {}, {}, {}
+	local function Add(candidate)
+		local key = Key(candidate.name)
+		if #out >= F.RENDEZVOUS_TOP or chosen[key] then return end
+		local prior = represented[candidate.guild]
+		if prior and (prior.native or candidate.native) then return end
+		out[#out + 1], chosen[key], represented[candidate.guild] = Address(candidate.name), true, candidate
+		if candidate.native then cache.native[key] = candidate.native end
+	end
+	for _, candidate in ipairs(list) do if PositiveNative(candidate.name, now) then Add(candidate) end end
+	for _, candidate in ipairs(list) do Add(candidate) end
 	return out
 end
 -- The candidates in order, where they came from ("list" or "rendezvous"), and the list held.
@@ -385,21 +409,6 @@ local function WantsElection(now)
 	if type(R) ~= "table" or not R.On() or OwnRelay(R.IsOwnRelay, R.IsRelay) then return false end
 	if not serving and not F.Elector() then return false end
 	return R.SignedLive(now) == 0
-end
-
--- An answer still good: a wait until its timeout callback, a yes while it (or its ping's answer) is within
--- VERIFIED_FOR, a no or a silence DEAD_FOR (then the candidate is asked again). Our own yes holds
--- while we serve, and no longer: a client that stopped serving is no relay of its own words.
-local function Fresh(a, now)
-	local R = ns.Relay
-	-- Several timeout callbacks can become due together. Let each close its own ask, so the
-	-- first callback to re-run the election does not start a second ask in place of a due one.
-	if a.kind == "wait" then return true end
-	if a.kind == "Y" then
-		if Key(a.name) == Key(ns.me) then return serving ~= nil end
-		return now - math.max(a.at, R.AnsweredAt(a.name) or -math.huge) < R.VERIFIED_FOR
-	end
-	return now - a.at < R.DEAD_FOR
 end
 
 -- The provisional relays elected now: the first K yes in the candidates' order, none left out.
