@@ -3530,6 +3530,20 @@ harness's own suite files are called, where Olympus Link's tests ran when it shi
 
 ## Development
 
+### 1.6.7 recovery update
+
+This update improves cross-guild relay recovery, keeps chat waiting for a route that can carry
+it, and expires held text at its original deadline. A still-fresh native v2 route can keep its
+lease through qualified heartbeats after the original discovery expires. Both endpoints need
+the updated behavior; historical/v1 routes keep their existing expiry and chat still needs an
+authorized relay.
+
+The crafters board offers explicit relisting after declining, withdrawing or listing only some
+professions. Chat access messages distinguish guild approval, roster and participation waits.
+A short English/Portuguese version letter accompanies a retained upgrade to 1.6.7; the quiet
+maintenance releases remain in history without letters. See [the release notes](docs/RELEASE-1.6.7.md)
+for the changes and client checks.
+
 The [transport lifecycle notes](docs/transport-lifecycle.md) describe queue completion,
 cancellation, compatibility and the in-game checks for the transport queue.
 
