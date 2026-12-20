@@ -7603,6 +7603,8 @@ assert(loadfile(ROOT .. "tests/relay-presentation.lua"))(ns, test, eq, { RelayWo
 assert(loadfile(ROOT .. "tests/relay-admit.lua"))(ns, test, eq, { RelayWorld = RelayWorld, FreshComm = FreshComm, ROOT = ROOT })
 -- 1.5.5: the provisional relays and Forever's no-channel rule (tests/relay-fallback.lua).
 assert(loadfile(ROOT .. "tests/relay-fallback.lua"))(ns, test, eq, { RelayWorld = RelayWorld, addon = ADDON_DIR })
+-- 1.6.7: withdrawing position sharing cancels old dots and is checked at dispatch.
+assert(loadfile(ROOT .. "tests/position-withdrawal.lua"))(ns, test, eq, { FreshComm = FreshComm, ADDON_DIR = ADDON_DIR })
 assert(loadfile(ROOT .. "tests/roster-subrealm.lua"))(ns, test, eq)
 assert(loadfile(ROOT .. "tests/realm-recovery.lua"))(ns, test, eq, ROOT)
 assert(loadfile(ROOT .. "tests/roster-guid.lua"))(ns, test, eq, ROOT)

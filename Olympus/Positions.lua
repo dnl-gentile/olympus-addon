@@ -30,10 +30,14 @@ local function Sanctioned(name)
 end
 Positions.Sanctioned = Sanctioned
 
-local function SendPosition()
+local function MaySendPosition()
 	-- Quiet presence (Core.lua): no dot of ours either; the guildmates' one expires (EXPIRE).
-	if not ns.SharedToolsHere() or not ns.db.sharePosition or not IsInGuild() or IsInInstance() or Sanctioned() then return end
-	if ns.QuietPresence and ns.QuietPresence() then return end
+	if not ns.SharedToolsHere() or not ns.db.sharePosition or not IsInGuild() or IsInInstance() or Sanctioned() then return false end
+	return not (ns.QuietPresence and ns.QuietPresence())
+end
+
+local function SendPosition()
+	if not MaySendPosition() then return end
 	local mapID = C_Map.GetBestMapForUnit("player")
 	local pos = mapID and C_Map.GetPlayerMapPosition(mapID, "player")
 	if not pos then return end
@@ -44,7 +48,8 @@ local function SendPosition()
 	if now - last.t < Interval() or (not moved and now - last.t < 50) then return end
 	last = { mapID = mapID, x = x, y = y, t = now }
 	local _, classFile = UnitClass("player")
-	ns.Comm.Send("GUILD", ns.Codec.EncodePosition(mapID, x, y, ns.Roster.ClassCode(classFile)), "position", nil, nil, nil, { guard = function() return ns.SharedToolsHere() end })
+	ns.Comm.Send("GUILD", ns.Codec.EncodePosition(mapID, x, y, ns.Roster.ClassCode(classFile)), "position", nil, nil, nil,
+		{ owner = Positions, guard = MaySendPosition })
 end
 
 local function Dot(size)
@@ -129,6 +134,8 @@ end
 
 function Positions.SetSharing(on)
 	ns.db.sharePosition = on and true or false
+	-- A fresh Yes cannot revive the location queued before the player's No.
+	if not ns.db.sharePosition and type(ns.Comm.Cancel) == "function" then ns.Comm.Cancel(Positions) end
 	ns.Print(ns.db.sharePosition and L.SHARE_ON or L.SHARE_OFF)
 end
 
