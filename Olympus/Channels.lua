@@ -1412,7 +1412,8 @@ function Channels.Send(tier, text, now, keepMute, to)
 		return false, "member"
 	end
 	if not ns.SharedToolsHere() then
-		ns.Print(L.FEDERATION_TOOLS_LOCKED)
+		local _, reason = ns.SharedToolsDenial()
+		ns.Print(reason or L.FEDERATION_TOOLS_LOCKED)
 		return false, "federation"
 	end
 	if not Channels.CanUse(tier) then
@@ -2787,7 +2788,8 @@ function Channels.CanWrite(tier, tell)
 	if not ns.IsMember() then
 		why = ns.MembersOnlyText()
 	elseif not ns.SharedToolsHere() then
-		why = L.FEDERATION_TOOLS_LOCKED
+		local _, reason = ns.SharedToolsDenial()
+		why = reason or L.FEDERATION_TOOLS_LOCKED
 	elseif not Channels.CanUse(tier) then
 		why = L[t.deny]:format(Label(tier))
 	elseif not Channels.ChatOn() then

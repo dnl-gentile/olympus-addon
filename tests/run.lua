@@ -7603,6 +7603,8 @@ assert(loadfile(ROOT .. "tests/relay-presentation.lua"))(ns, test, eq, { RelayWo
 assert(loadfile(ROOT .. "tests/relay-admit.lua"))(ns, test, eq, { RelayWorld = RelayWorld, FreshComm = FreshComm, ROOT = ROOT })
 -- 1.5.5: the provisional relays and Forever's no-channel rule (tests/relay-fallback.lua).
 assert(loadfile(ROOT .. "tests/relay-fallback.lua"))(ns, test, eq, { RelayWorld = RelayWorld, addon = ADDON_DIR })
+-- 1.6.7: withdrawing position sharing cancels old dots and is checked at dispatch.
+assert(loadfile(ROOT .. "tests/position-withdrawal.lua"))(ns, test, eq, { FreshComm = FreshComm, ADDON_DIR = ADDON_DIR })
 assert(loadfile(ROOT .. "tests/roster-subrealm.lua"))(ns, test, eq)
 assert(loadfile(ROOT .. "tests/realm-recovery.lua"))(ns, test, eq, ROOT)
 assert(loadfile(ROOT .. "tests/roster-guid.lua"))(ns, test, eq, ROOT)
@@ -46765,6 +46767,100 @@ end)
 
 -- (1.1 review: a skill up was sent CHANGED_GAP, 2 minutes, after the last listing: a crafter
 -- levelling put one on the channel every 2 minutes. It now waits LIST_GAP, 10 minutes.)
+test("crafters re-list: the board offers an explicit way back after Not now, without asking again or listing before the click", function()
+	WithCraft(function(w, Cr)
+		Cr.Opened()
+		StaticPopupDialogs.OLYMPUS_CRAFTER_LIST.OnCancel(nil, "197", "clicked")
+		Cr.Reset()
+		Cr.Opened()
+		eq(Cr.Choices()["197"], false)
+		eq(#w.dialogs, 1, "the saved refusal is respected")
+		eq(#w.sent, 0, "reading the profession or board is not consent")
+		local action
+		for _, line in ipairs(Cr.Lines()) do
+			if line.id == "crafter-list-self" then action = line end
+		end
+		assert(action and type(action.onClick) == "function", "unlisted player can re-list from the board")
+		assert(action.right:find(ns.L.CRAFTER_RELIST, 1, true), "the action explains that it lists our professions")
+		eq(#w.sent, 0)
+		action.onClick()
+		eq(Cr.Choices()["197"], true)
+		eq(w.sent[1], "CHANNEL W1~Olympus II~197:Tailoring:245:300:3")
+	end)
+end)
+
+test("crafters re-list: an explicit withdrawal can be reversed on the board in Olympus's own gamepad UI", function()
+	WithCraft(function(w, Cr)
+		Cr.Opened()
+		Cr.Choose("197", true)
+		Cr.Choose(nil, false)
+		Cr.Reset()
+		w.gamepad = true
+		Cr.Opened()
+		eq(Cr.Choices()["197"], false)
+		local before = #w.sent
+		local action
+		for _, line in ipairs(Cr.Lines()) do
+			if line.id == "crafter-list-self" then action = line end
+		end
+		assert(action and action.onClick, "withdrawn crafter can re-list without a slash command")
+		eq(#w.sent, before, "no automatic re-list on reload or board open")
+		action.onClick()
+		eq(Cr.Choices()["197"], true)
+		eq(#w.sent, before + 1)
+		eq(#w.chat, 0); eq(#w.tells, 0, "no game chat box is opened")
+	end)
+end)
+
+test("crafters re-list: listing one profession does not hide the opt-in for another declined profession", function()
+	WithCraft(function(w, Cr)
+		Cr.Opened()
+		Cr.Choose("197", true)
+		w.era()
+		Cr.Opened()
+		Cr.Choose("Blacksmithing", false)
+		local action
+		for _, line in ipairs(Cr.Lines()) do
+			if line.id == "crafter-list-self" then action = line end
+		end
+		assert(action and action.onClick, "partially listed crafter can opt in the remaining profession")
+		eq(Cr.Choices()["197"], true); eq(Cr.Choices().Blacksmithing, false)
+		action.onClick()
+		eq(Cr.Choices()["197"], true); eq(Cr.Choices().Blacksmithing, true)
+		eq(#Cr.Listed(), 2)
+		for _, line in ipairs(Cr.Lines()) do
+			assert(line.id ~= "crafter-list-self", "no redundant opt-in once every profession is listed")
+		end
+	end)
+end)
+
+test("crafters re-list: no read profession means no publish action, and a stale action rechecks access", function()
+	WithCraft(function(w, Cr)
+		local function Action()
+			for _, line in ipairs(Cr.Lines()) do
+				if line.id == "crafter-list-self" then return line end
+			end
+		end
+		eq(Action(), nil, "first read a profession before offering publication")
+		Cr.Opened()
+		Cr.Choose("197", false)
+		local action = Action()
+		assert(action and action.onClick, "read profession has an opt-in action")
+		local allowed = ns.SharedToolsHere
+		-- Model access disappearing after the row was drawn; exercise Choose's real guard.
+		ns.SharedToolsHere = function() return false end
+		local ok, err = pcall(function()
+			eq(Action(), nil, "blocked board does not offer publishing")
+			action.onClick()
+			eq(Cr.Choices()["197"], false, "the stale row cannot bypass current access")
+			eq(#w.sent, 0)
+			eq(w.printed[#w.printed], ns.L.FEDERATION_TOOLS_LOCKED)
+		end)
+		ns.SharedToolsHere = allowed
+		if not ok then error(err, 0) end
+	end)
+end)
+
 test("1.1 crafters (#24): the yes lists the profession on the channel (name, guild, skill, how many recipes); repeated every 45 minutes; a skill up at most each 10 minutes", function()
 	WithCraft(function(w, Cr)
 		Cr.Opened()
@@ -65127,7 +65223,7 @@ end)()
 	end)
 
 	test("1.4.0: the version, the TOC's files in order, the new message types in Comm.lua's list", function()
-		eq(ns.VERSION, "1.6.6") -- the release has one identity in both folders
+		eq(ns.VERSION, "1.6.7") -- the release has one identity in both folders
 		local toc = assert(ReadFile(ADDON_DIR .. "Olympus.toc"))
 		eq(toc:match("## Version:%s*(%S+)"), ns.VERSION)
 		eq(ns.Workshop.Newer("1.4.0", "1.3.3"), true, "the launch release is newer")
@@ -65582,8 +65678,45 @@ end)()
 		return n
 	end
 
-	test("1.6.6 release identity: the release agrees across all three TOCs and retains the archived localized letters", function()
-		eq(ns.VERSION, "1.6.6")
+	test("1.6.7 letter: an upgrade from quiet 1.6.6 shows once after login and stays read across a fresh module", function()
+		for _, pad in ipairs({ false, true }) do
+			local read, baseline
+			WithLetters(function(w)
+				GamepadStyle(pad)
+				ns.db.lettersAutoVersion = "1.6.6"
+				ns.db.lettersRead = { ["1.6.3"] = true }
+				w.login()
+				eq(#w.after, 1, "the new letter waits until the login delay")
+				eq(w.after[1].sec, w.Letters.LOGIN_WAIT)
+				eq(w.Letters.Frame(), nil, "no popup before the login delay")
+				ns.Consent.Show():Hide()
+				w.run()
+				local f = assert(w.Letters.Frame())
+				eq(f:IsShown(), true); eq(f.version, "1.6.7")
+				eq(f.body:GetText(), select(2, w.Letters.Text("1.6.7")), "the new letter's actual body")
+				eq(w.Letters.IsRead("1.6.7"), true)
+				eq(w.Letters.IsRead("1.6.6"), false, "maintenance did not invent a letter")
+				eq(w.Letters.IsRead("1.6.4"), false, "unread history remains unread")
+				eq(w.Letters.IsRead("1.6.3"), true, "previous read state remains")
+				eq(w.Letters.Ask("update"), false, "one automatic show per release")
+				baseline, read = ns.db.lettersAutoVersion, ns.db.lettersRead
+				eq(baseline, "1.6.7")
+				f.done:Click(); w.tick()
+				eq(f:IsShown(), false); eq(w.every[1].cancelled, true)
+			end, "1.6.7")
+			WithLetters(function(w)
+				GamepadStyle(pad)
+				ns.db.lettersAutoVersion, ns.db.lettersRead = baseline, read
+				w.login()
+				eq(#w.after, 0); eq(#w.every, 0)
+				eq(w.Letters.Ask("update"), false, "still read after a fresh module")
+				eq(w.Letters.Frame(), nil)
+			end, "1.6.7")
+		end
+	end)
+
+	test("1.6.7 release identity: the release agrees across all three TOCs and retains the archived localized letters", function()
+		eq(ns.VERSION, "1.6.7")
 		for _, path in ipairs({ "Olympus/Olympus.toc", "Olympus_Arena/Olympus_Arena.toc" }) do
 			local toc = assert(ReadFile(ROOT .. path))
 			eq(toc:match("## Version:%s*(%S+)"), ns.VERSION, path)
@@ -65597,13 +65730,18 @@ end)()
 				local lns = setmetatable({ On = function() end }, { __index = ns })
 				assert(loadfile(ADDON_DIR .. "Locales.lua"))("Olympus", lns)
 				assert(loadfile(ADDON_DIR .. "Letters.lua"))("Olympus", lns)
-				local title, body = lns.Letters.Text("1.6.4")
-				local key = "LETTER_1_6_4"
-				eq(title, lns.Letters.DrawMarks(rawget(lns.L, key .. "_TITLE")), code .. ": archived localized letter title")
-				eq(body, lns.Letters.DrawMarks(rawget(lns.L, key)), code .. ": archived localized letter body")
+				local title, body = lns.Letters.Text("1.6.7")
+				local key = "LETTER_1_6_7"
+				eq(title, lns.Letters.DrawMarks(rawget(lns.L, key .. "_TITLE")), code .. ": current localized letter title")
+				eq(body, lns.Letters.DrawMarks(rawget(lns.L, key)), code .. ": current localized letter body")
 				eq(body:find("1.1.6", 1, true), nil, code .. ": no old build label")
-				eq(lns.Letters.Versions()[1], "1.6.4", code .. ": archived latest letter remains first")
-				eq(lns.Letters.Has(ns.VERSION), false, code .. ": no maintenance letter")
+				eq(lns.Letters.Versions()[1], "1.6.7", code .. ": requested letter is first")
+				eq(lns.Letters.Versions()[2], "1.6.4", code .. ": previous letter remains next")
+				eq(lns.Letters.Has(ns.VERSION), true, code .. ": requested release letter")
+				eq(lns.Letters.Has("1.6.6"), false, code .. ": the prior maintenance release stays quiet")
+				local archiveTitle, archiveBody = lns.Letters.Text("1.6.4")
+				eq(archiveTitle, lns.Letters.DrawMarks(rawget(lns.L, "LETTER_1_6_4_TITLE")), code .. ": archived localized title retained")
+				eq(archiveBody, lns.Letters.DrawMarks(rawget(lns.L, "LETTER_1_6_4")), code .. ": archived localized body retained")
 				assert(lns.Letters.Has("1.1.5"), code .. ": published letter retained")
 				assert(lns.Letters.Has("1.2.0"), code .. ": previous release letter retained")
 				assert(lns.Letters.Has("1.2.1"), code .. ": the published 1.2.1 letter retained")
@@ -65645,8 +65783,8 @@ end)()
 	end)
 
 	test("Maintenance version letters: quiet upgrades schedule no letter or retry timers and keep manual history", function()
-		-- Keep archived maintenance releases explicit alongside the running candidate.
-		for _, release in ipairs({ "1.6.4.1", "1.6.5", ns.VERSION }) do
+		-- These published maintenance releases stay quiet even when the running release has a letter.
+		for _, release in ipairs({ "1.6.4.1", "1.6.5", "1.6.6" }) do
 			for _, pad in ipairs({ false, true }) do
 				for _, baseline in ipairs({ "1.6.3", "1.6.4" }) do
 					WithLetters(function(w)
@@ -65802,7 +65940,7 @@ end)()
 			w.tick()
 			eq(f:IsShown(), false, "once a version")
 			eq(w.every[1].cancelled, true, "the minute's try stopped")
-		end)
+		end, "1.6.7")
 		-- The next session (a /reload or another character of the account): nothing waits.
 		WithLetters(function(w)
 			ns.db.lettersRead = { [ns.VERSION] = true }
@@ -65810,7 +65948,7 @@ end)()
 			eq(#w.after, 0); eq(#w.every, 0)
 			eq(w.Letters.Ask("test"), false)
 			eq(rawget(_G, "OlympusLetterFrame"), nil)
-		end)
+		end, "1.6.7")
 	end)
 
 	-- Deliberate UX change: a lost account database is indistinguishable from a fresh install.
@@ -65892,7 +66030,7 @@ end)()
 
 	test("1.2.1 version letters: a genuine retained version upgrade shows once after privacy, then stays quiet across actual module reload", function()
 		-- This history scenario deliberately upgrades between two releases with letters.
-		-- The running maintenance release's silent path has its own regression above.
+		-- The current release's own notice and the quiet maintenance releases are tested above.
 		local withLetter, baseline, read = "1.6.4"
 		WithLetters(function(w)
 			ns.db.sessions = 1; w.login()
@@ -66422,7 +66560,14 @@ end)()
 			local k = "LETTER_" .. v:gsub("%.", "_")
 			for _, text in ipairs({ ns.L[k], rawget(pt.L, k) }) do
 				local _, bullets = ("\n" .. text):gsub("\n%- ", "")
-				assert(bullets >= 2, k .. ": its news as bullet points, " .. bullets)
+				-- The author's 1.6.7 note is deliberately a short personal letter. Earlier
+				-- news letters keep their original bulletin requirement.
+				if v == "1.6.7" then
+					eq(bullets, 0, k .. ": personal paragraphs")
+					assert(text:find("^Hey guys,") or text:find("^Oi, pessoal,"), k .. ": personal greeting")
+				else
+					assert(bullets >= 2, k .. ": its news as bullet points, " .. bullets)
+				end
 			end
 		end
 		for _, text in ipairs({ ns.L.LETTERS_TITLE, ns.L.LETTER_SIGNED, rawget(pt.L, "LETTERS_TITLE"), rawget(pt.L, "LETTER_SIGNED") }) do
@@ -66959,6 +67104,9 @@ assert(loadfile(ROOT .. "tests/quiet-filter-recovery.lua"))(ns, test, eq)
 
 print("tests/chat-tab-access.lua")
 assert(loadfile(ROOT .. "tests/chat-tab-access.lua"))(ns, test, eq, { WithUI = WithUI, LoadUI = LoadUI })
+
+print("tests/chat-denial-reasons.lua")
+assert(loadfile(ROOT .. "tests/chat-denial-reasons.lua"))(ns, test, eq)
 
 print("tests/slayer-letter-safety.lua")
 assert(loadfile(ROOT .. "tests/slayer-letter-safety.lua"))(ns, test, eq, { WithUI = WithUI })

@@ -2163,8 +2163,12 @@ whisper to a named crafter (`/oly craft`).
 - When you open one of your professions, Olympus reads it (its skill, and the recipes you know:
   their recipe and item ids, never a specialization tree) and asks once, in a window of its own,
   whether to list it. With your yes the board of every Olympus player of your realm and faction
-  shows you: your name, guild, that profession and its skill. `/oly crafter off` takes you off at
-  once; `/oly crafter on` lists every profession read again.
+  shows you: your name, guild, that profession and its skill. **Take me off** (or `/oly crafter off`)
+  stops listing your professions and sends a removal. **Not now** is remembered across logins;
+  opening the profession again does not ask again. After either choice, **List my professions**
+  on the Crafters board (or `/oly crafter on`) deliberately lists every profession already read
+  on this character. Listing still requires access to the shared tools; the button does not
+  change your guild's approval or participation.
 - **Ask who can make an item**: shift-click it after `/oly craft` (or type part of its name). The
   crafters listed who know its recipe answer by whisper, automatically; the page shows
   who can, with their skill and the item, and a click whispers one of them. (The tab's
@@ -3525,6 +3529,20 @@ harness's own suite files are called, where Olympus Link's tests ran when it shi
 `OLYMPUS_TEST_FILTER` runs only its tests.
 
 ## Development
+
+### 1.6.7 recovery update
+
+This update improves cross-guild relay recovery, keeps chat waiting for a route that can carry
+it, and expires held text at its original deadline. A still-fresh native v2 route can keep its
+lease through qualified heartbeats after the original discovery expires. Both endpoints need
+the updated behavior; historical/v1 routes keep their existing expiry and chat still needs an
+authorized relay.
+
+The crafters board offers explicit relisting after declining, withdrawing or listing only some
+professions. Chat access messages distinguish guild approval, roster and participation waits.
+A short English/Portuguese version letter accompanies a retained upgrade to 1.6.7; the quiet
+maintenance releases remain in history without letters. See [the release notes](docs/RELEASE-1.6.7.md)
+for the changes and client checks.
 
 The [transport lifecycle notes](docs/transport-lifecycle.md) describe queue completion,
 cancellation, compatibility and the in-game checks for the transport queue.

@@ -821,8 +821,19 @@ function Crafters.Lines(q)
 			lines[#lines + 1] = { text = Grey(L.CRAFTER_YOU:format(table.concat(names, ", "))), right = Gold(L.CRAFTER_UNLIST),
 				onClick = function() Crafters.Choose(nil, false) end,
 				tooltip = function(tt) tt:AddLine(L.CRAFTER_UNLIST, 1, 0.82, 0); tt:AddLine(L.CRAFTER_UNLIST_TIP, 1, 1, 1, true) end }
-		else
+		elseif not next(Crafters.Mine()) then
 			lines[#lines + 1] = { text = Grey(L.CRAFTER_HOW_LIST) }
+		end
+		local hasUnlisted = false
+		for key, p in pairs(Crafters.Mine()) do
+			if type(p) == "table" and Crafters.Choices()[key] ~= true then hasUnlisted = true; break end
+		end
+		if hasUnlisted then
+			-- A saved "Not now" is still a no. Offer a deliberate way back on the board,
+			-- also after /reload or taking every profession off, instead of asking again.
+			lines[#lines + 1] = { id = "crafter-list-self", text = Grey(L.CRAFTER_NOT_LISTED_STATUS), right = Gold(L.CRAFTER_RELIST),
+				onClick = function() Crafters.Choose(nil, true) end,
+				tooltip = function(tt) tt:AddLine(L.CRAFTER_RELIST, 1, 0.82, 0); tt:AddLine(L.CRAFTER_RELIST_TIP, 1, 1, 1, true) end }
 		end
 		lines[#lines].gapAfter = true
 		-- The answers to our last ask.

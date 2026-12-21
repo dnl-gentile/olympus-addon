@@ -300,6 +300,16 @@ Long live the King. Long live Olympus.]==]
 -- waits until 30 November (Verify.OTHER_GROUPS_WAIT_UNTIL). In every shipped language; a player who
 -- never read 1.6.0's letter gets it first (Letters.CATCH_UP).
 L.LETTER_1_6_0_1_TITLE = "Two More Weeks"
+L.LETTER_1_6_7_TITLE = "Picking Up the Pace"
+L.LETTER_1_6_7 = [==[Hey guys,
+
+Sorry updates have been a little slower lately. I've been juggling other projects and some personal stuff, but I'm making more time for Olympus and trying to pick up the pace again.
+
+This update focuses on recovering cross-guild communication and census delivery, with more reliable relay recovery and clearer chat access messages. I'm also trying alternative approaches to restore the features affected by the game's restrictions.
+
+Thanks for the reports, ideas and patience. I hope you enjoy the update!
+
+Close and reopen WoW after updating.]==]
 L.LETTER_1_6_4_TITLE = "Clearer Chat, Quieter Adventuring"
 L.LETTER_1_6_4 = [==[- The Chat tab stays visible while guild approval or the roster is loading, and explains what is missing. Sending and reading shared chat still require the existing authorization.
 
@@ -617,6 +627,16 @@ Feche e abra o WoW depois de atualizar. Se algo ainda falhar, envie um /oly bug.
 
 Vida longa ao Rei. Vida longa ao Olympus.]==]
 	L.LETTER_1_6_0_1_TITLE = "Mais duas semanas"
+	L.LETTER_1_6_7_TITLE = "Retomando o ritmo"
+	L.LETTER_1_6_7 = [==[Oi, pessoal,
+
+Desculpem o ritmo mais lento das atualizações ultimamente. Estive dividido entre outros projetos e algumas questões pessoais, mas estou voltando a dedicar mais tempo ao Olympus e tentando acelerar as coisas.
+
+Esta atualização foca na recuperação da comunicação entre guildas e da entrega do censo, com rotas mais confiáveis e explicações mais claras sobre o acesso ao chat. Também estou buscando caminhos alternativos para recuperar as funcionalidades afetadas pelas restrições do jogo.
+
+Obrigado pelos relatos, ideias e pela paciência. Espero que gostem da atualização!
+
+Fechem e abram o WoW depois de atualizar.]==]
 	L.LETTER_1_6_4_TITLE = "Chat mais claro, aventuras mais tranquilas"
 	L.LETTER_1_6_4 = [==[- A aba Chat continua visível enquanto a aprovação da guilda ou a lista de membros carrega, e explica o que falta. Enviar e ler o chat compartilhado continua exigindo a autorização existente.
 
@@ -3050,7 +3070,10 @@ L.CRAFTER_LIST_YES = "List me"
 L.CRAFTER_LIST_NO = "Not now"
 L.CRAFTER_LISTED = "Listed on the Olympus crafter board. /oly crafter off takes you off."
 L.CRAFTER_UNLISTED = "Taken off the Olympus crafter board."
-L.CRAFTER_NOT_LISTED = "Not listed: open the profession again or type /oly crafter on to list it."
+L.CRAFTER_NOT_LISTED = "Not listed. Choose List my professions in Crafters, or type /oly crafter on, to list professions you have opened."
+L.CRAFTER_NOT_LISTED_STATUS = "You have professions that are not listed."
+L.CRAFTER_RELIST = "List my professions"
+L.CRAFTER_RELIST_TIP = "List every profession you have opened on this character. Your name, guild, professions and their skill levels appear on the Olympus crafter board; your addon answers recipe queries from eligible players. Take me off removes your listing."
 L.CRAFTER_ITEM_N = "item %d"
 L.CRAFTER_ASK_HOW = "Shift-click the item after /oly craft, or type at least 3 letters of its name."
 L.CRAFTER_ASK_WAIT = "One ask each 15 seconds: wait %d s."
@@ -3076,7 +3099,7 @@ L.CRAFTER_ASK = "Ask who can make an item..."
 L.CRAFTER_ASK_TIP = "Opens the request page: search an item or paste its link, choose the quantity and the details, then publish the request to the board."
 L.CRAFTER_YOU = "You are listed: %s"
 L.CRAFTER_UNLIST = "Take me off"
-L.CRAFTER_UNLIST_TIP = "Takes every profession of yours off the board, on every Olympus client at once. Open a profession or type /oly crafter on to list again."
+L.CRAFTER_UNLIST_TIP = "Stops listing all your professions and sends a removal to the board. Choose List my professions here or type /oly crafter on to list them again."
 L.CRAFTER_HOW_LIST = "Open one of your professions to list it on the board."
 L.CRAFTER_CAN_MAKE = "Who can make %s"
 L.CRAFTER_WAITING = "asking..."
@@ -6391,7 +6414,10 @@ if GetLocale and GetLocale() == "ptBR" then
 	L.CRAFTER_LIST_NO = "Agora não"
 	L.CRAFTER_LISTED = "No quadro de artesãos do Olympus. /oly crafter off tira você."
 	L.CRAFTER_UNLISTED = "Tirado do quadro de artesãos do Olympus."
-	L.CRAFTER_NOT_LISTED = "Fora do quadro: abra a profissão de novo ou digite /oly crafter on para pôr."
+	L.CRAFTER_NOT_LISTED = "Fora do quadro. Escolha Listar minhas profissões em Artesãos, ou digite /oly crafter on, para listar profissões que você abriu."
+	L.CRAFTER_NOT_LISTED_STATUS = "Você tem profissões que não estão no quadro."
+	L.CRAFTER_RELIST = "Listar minhas profissões"
+	L.CRAFTER_RELIST_TIP = "Lista todas as profissões que você abriu neste personagem. Seu nome, guilda, profissões e níveis delas aparecem no quadro de artesãos do Olympus; seu addon responde consultas de receitas de jogadores com acesso. Me tirar remove sua listagem."
 	L.CRAFTER_ITEM_N = "item %d"
 	L.CRAFTER_ASK_HOW = "Dê shift-clique no item depois de /oly craft, ou digite pelo menos 3 letras do nome dele."
 	L.CRAFTER_ASK_WAIT = "Uma pergunta a cada 15 segundos: espere %d s."
@@ -6417,7 +6443,7 @@ if GetLocale and GetLocale() == "ptBR" then
 	L.CRAFTER_ASK_TIP = "Abre a página do pedido: busque um item ou cole o link dele, escolha a quantidade e os detalhes e publique o pedido no quadro."
 	L.CRAFTER_YOU = "Você está no quadro: %s"
 	L.CRAFTER_UNLIST = "Me tirar"
-	L.CRAFTER_UNLIST_TIP = "Tira todas as suas profissões do quadro, em todo cliente do Olympus na hora. Abra uma profissão ou digite /oly crafter on para voltar."
+	L.CRAFTER_UNLIST_TIP = "Para de listar todas as suas profissões e envia a remoção ao quadro. Escolha Listar minhas profissões aqui ou digite /oly crafter on para voltar."
 	L.CRAFTER_HOW_LIST = "Abra uma das suas profissões para pô-la no quadro."
 	L.CRAFTER_CAN_MAKE = "Quem sabe fazer %s"
 	L.CRAFTER_WAITING = "perguntando..."
