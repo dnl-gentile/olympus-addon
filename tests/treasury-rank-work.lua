@@ -3,10 +3,26 @@ local ns, test, eq, h = ...
 -- A fresh real Comm/Relay/Treasury client; only the bank audience and transport are fixtures.
 -- The ranking still traverses actual Bank.Index, and both queue admission and dispatch use
 -- Treasury's actual private-kind rules. Captured transport guards model the delayed send.
+local function RegistrySnapshot(register)
+	local tables = {}
+	for i = 1, 20 do
+		local name, value = debug.getupvalue(register, i)
+		if not name then break end
+		if type(value) == "table" then
+			local copy = {}
+			for k, v in pairs(value) do copy[k] = v end
+			tables[#tables + 1] = { original = value, copy = copy }
+		end
+	end
+	return tables
+end
 local function WithRankWork(n, fn)
-	local names = { "C_ChatInfo", "GetGuildInfo", "IsInGuild", "GetChannelName" }
+	local names = { "C_ChatInfo", "GetGuildInfo", "IsInGuild", "GetChannelName", "StaticPopupDialogs" }
 	local saved = {}
 	for _, name in ipairs(names) do saved[name] = rawget(_G, name) end
+	local main = { treasury = ns.Treasury, role = ns.Treasury.Role, ranking = ns.Treasury.Ranking,
+		king = ns.King.Register, consent = ns.Consent.Register, hooks = ns.Gate.Hooks, index = ns.Bank.indexBuilds }
+	local registrations = { RegistrySnapshot(main.king), RegistrySnapshot(main.consent), RegistrySnapshot(main.hooks) }
 	local ok, err = pcall(function()
 		GetGuildInfo = function() return "OLYMPUS PRIME", "High Council", 1 end
 		IsInGuild = function() return true end
@@ -14,6 +30,10 @@ local function WithRankWork(n, fn)
 		local c = h.RelayWorld("Max Ran-Realm", "OLYMPUS PRIME")
 		local w = { banks = {}, timers = {}, transfers = {}, sent = {}, index = 0, ranking = 0,
 			allowed = true, audience = true, prices = {}, levels = {} }
+		-- Module-load registrations belong to this client, never the main harness client.
+		-- Keep the real gamepad gate: this module installs no hooks and must not replace it.
+		c.King = setmetatable({ Register = function(kind, handler) w.kingKinds = w.kingKinds or {}; w.kingKinds[kind] = handler end }, { __index = ns.King })
+		c.Consent = setmetatable({ Register = function() return true end }, { __index = ns.Consent })
 		c.RankingRules = { Register = function() end }
 		c.After = function(_, _, callback) w.timers[#w.timers + 1] = callback end
 		c.Every, c.Fire, c.Log = function() end, function() end, function() end
@@ -32,6 +52,7 @@ local function WithRankWork(n, fn)
 			Value = function(snap) return { value = w.prices[snap.guild] or 0, pending = 0, unpriced = 0 } end,
 			HeardAsk = function() end,
 		}, { __index = ns.Bank })
+		StaticPopupDialogs = {}
 		assert(loadfile(h.ADDON_DIR .. "Treasury.lua"))("Olympus", c)
 		local T = c.Treasury
 		T.Role = function() return "councillor" end
@@ -59,7 +80,18 @@ local function WithRankWork(n, fn)
 		fn(w, T, c)
 	end)
 	for _, name in ipairs(names) do _G[name] = saved[name] end
+	ns.Bank.indexBuilds = main.index
 	if not ok then error(err, 0) end
+	eq(ns.Treasury, main.treasury, "fresh client does not replace the main Treasury")
+	eq(ns.Treasury.Role, main.role); eq(ns.Treasury.Ranking, main.ranking)
+	eq(ns.King.Register, main.king); eq(ns.Consent.Register, main.consent); eq(ns.Gate.Hooks, main.hooks)
+	for _, group in ipairs(registrations) do
+		for _, snapshot in ipairs(group) do
+			for key, value in pairs(snapshot.original) do eq(value, snapshot.copy[key], "main module registration unchanged: " .. tostring(key)) end
+			for key, value in pairs(snapshot.copy) do eq(snapshot.original[key], value, "main module registration retained: " .. tostring(key)) end
+		end
+	end
+	eq(StaticPopupDialogs, saved.StaticPopupDialogs, "main native dialog registry restored")
 end
 
 for _, n in ipairs({ 1, 16, 64, 128 }) do
@@ -154,4 +186,15 @@ test("treasury rank work: an ordinary private call cannot reuse a previous catch
 		w.banks = {}
 		eq(T.Private("Hildryn Payne-Realm", "TY", wire, key), false, "current source is required again")
 	end)
+end)
+
+
+test("treasury rank work: a fresh client preserves the main command handlers, dialogs and module functions", function()
+	local dialogs = {}
+	for key, value in pairs(StaticPopupDialogs) do dialogs[key] = value end
+	local builds = ns.Bank.indexBuilds
+	WithRankWork(1, function(w) eq(w:Queue(), 1); w:Drain() end)
+	eq(ns.Bank.indexBuilds, builds, "synthetic bank-index counters do not enter later tests")
+	for key, value in pairs(StaticPopupDialogs) do eq(value, dialogs[key], "existing popup unchanged: " .. tostring(key)) end
+	for key, value in pairs(dialogs) do eq(StaticPopupDialogs[key], value, "existing popup retained: " .. tostring(key)) end
 end)
