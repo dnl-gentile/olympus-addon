@@ -2,7 +2,7 @@
 
 A quiet maintenance update for existing communication, census, privacy and help behavior.
 
-- With controller input, back off an unavailable background-whisper recipient after a matching native offline response. Fallback candidates respect that recipient's backoff. Direct server-stamped guild or whisper traffic can establish reachability again; existing mouse behavior remains separate.
+- With controller input, back off an unavailable queued-addon-whisper recipient for up to ten minutes after a matching native offline response. Exclude known-offline candidates before the fallback shortlist limit, then refresh the shortlist when reachability changes. Direct native addon traffic from that recipient can establish reachability again. Ordinary player whispers remain independent; the first native offline notice can still appear.
 - Prepare Treasury ranking rows once per synchronous catch-up instead of rebuilding the complete bank ranking for every admitted row. Delayed sends still check the current audience and exact current row; queue capacity, reserved bank-transfer space, repeat limits and wire contents remain unchanged.
 - Avoid automatic roster census requests and reads in an unrelated guild. Recheck the guild before a delayed scan so leaving or switching guilds cannot revive older census work. Native guild UI remains available.
 - Require the separate current Companion disclosure before the public chat recorder hands a line to a registered recorder, in addition to the primary Olympus Accord and existing membership checks. No, withdrawal, a missing reader or an old disclosure version withholds callbacks.
@@ -21,7 +21,7 @@ Run `bash scripts/check.sh` on the final integrated source, then record its actu
 
 ## In-client checks
 
-1. With controller input, observe a background addon whisper to an offline candidate. Confirm retries and fallback selection stop using that recipient during the backoff, then verify recovery after direct native presence or normal expiry. No native error filter is added for controller mode.
+1. With controller input, observe a queued addon whisper to an offline candidate. Confirm retries and fallback selection stop using that recipient during the backoff, then verify recovery after direct native presence or normal expiry. No native error filter is added for controller mode.
 2. As an authorized Treasury viewer, request a busy ranking catch-up. Check UI responsiveness, exact numeric rows, preserved bank-transfer capacity, and cancellation when access or the source row changes before dispatch. Local queue admission does not prove another player's receipt.
 3. Outside Olympus, confirm login and the automatic ticker do not request or scan that guild's roster; enter an approved Olympus guild and confirm normal census behavior. Leaving while a request is pending must stop its delayed read.
 4. With the primary Accord accepted, decline the Companion disclosure and confirm recorder callbacks remain closed; accept it, then withdraw and confirm callbacks stop. An old disclosure version must ask again.

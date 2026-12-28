@@ -57,7 +57,7 @@ local ADDON, ns = ...
 -- gamepad pass (tests/gamepad.lua), with the gamepad UI on and across switches (AGENTS.md).
 
 -- The Forever client build the pins were last checked against (1.60.1).
-ns.GAMEPAD_CHECKED_BUILD = 71309
+ns.GAMEPAD_CHECKED_BUILD = 71619
 
 local APPROVED = "the author, 2026-10-04"
 
