@@ -1,4 +1,4 @@
-local ns, test, eq = ...
+local ns, test, eq, WithBorders = ...
 local ROOT = debug.getinfo(1, "S").source:sub(2):match("^(.*)tests[/\\]letter%-content%.lua$") or "./"
 -- 1.6.7 is the newest letter: earlier archived releases move one slot.
 -- Keep exact positions and adjacent-version assertions below, alongside content checks.
@@ -18,6 +18,49 @@ local function Language(locale, file)
 	if not ok then error(why, 0) end
 	return cns
 end
+
+test("1.6.8 border help: the actual status report describes office shields rather than awarding the retired plain bronze frame", function()
+	for _, language in ipairs({
+		{ "enUS", nil, "office shields", "preview only" },
+		{ "ptBR", nil, "escudos de função", "apenas prévia" },
+		{ "deDE", "deDE", "Amtsschilde", "nur Vorschau" },
+		{ "esES", "esES", "escudos de cargo", "solo vista previa" },
+		{ "esMX", "esES", "escudos de cargo", "solo vista previa" },
+		{ "frFR", "frFR", "boucliers de fonction", "aperçu uniquement" },
+		{ "itIT", "itIT", "scudi di funzione", "solo anteprima" },
+		{ "ruRU", "ruRU", "щиты должности", "только предпросмотр" },
+	}) do
+		local locale, file, shield, preview = unpack(language)
+		local c = Language(locale, file)
+		local savedL = ns.L
+		local ok, why = pcall(function()
+			ns.L = c.L
+			WithBorders(function(w)
+				w.B.Report()
+				eq(w.printed[1], c.L.BORDERS_ON, locale .. ": the addon reports this text")
+				assert(w.printed[1]:find(shield, 1, true), locale .. ": office shield in the report")
+				assert(c.L.HELP_BORDERS:find(shield, 1, true), locale .. ": office shield in command help")
+				for _, key in ipairs({ "HELP_CHATMARKS", "CHATMARKS_ON", "NAMEPLATES_ON" }) do
+					assert(c.L[key]:find(shield, 1, true), locale .. ": " .. key .. " agrees about office shields")
+				end
+				assert(c.L.BORDERS_WHO_BRONZE:find(preview, 1, true), locale .. ": retained plain bronze art is a preview, not an office award")
+			end)
+		end)
+		ns.L = savedL
+		if not ok then error(why, 0) end
+	end
+end)
+
+test("1.6.8 border help: the generated answer players read distinguishes office shields and earned honours from role borders", function()
+	local a = assert(ns.Answers.Find("feat-borders-nameplates"))
+	assert(a.text:find("office shields", 1, true), "the short answer offers shields, not bronze for appointees")
+	assert(a.long:find("separate verified office shields", 1, true), "the detailed answer names current office presentation")
+	assert(a.long:find("Earned honour frames", 1, true), "a special honour is distinct from an appointment")
+	assert(not a.text:find("those they name bronze", 1, true), "no retired assignment in the short answer")
+	assert(not a.long:find("plain bronze for those they name", 1, true), "no retired assignment in the detailed answer")
+	assert(a.text:find("/oly borders", 1, true) and a.long:find("/oly borders", 1, true), "the switch remains discoverable")
+	assert(#a.text <= 200, "the actual answer still fits its native chat line")
+end)
 
 test("1.6.7 letter content: a short English and Portuguese update explains the slower pace and recovery work without promising complete delivery", function()
 	local english

@@ -40,10 +40,14 @@ local MAX_HURT = 20      -- banned or muted names kept per channel to let back i
 local LOCKED_RETRY = { 60, 120, 300, 600 } -- a channel locked against us is tried again after these, then every 10 min
 local HOLD_MAX = 600     -- 1.4.0: a message held this long without going out (a lockdown) is dropped (DropStale)
 
--- A native TargetOffline reply is briefly useful to other queued gamepad whispers.
--- The client prints its own line for each such call and gamepad parks chat filters.
+-- The gamepad UI parks chat filters, so an offline probe's native error is visible.
+-- Keep that recipient out of our background queue for a full relay recheck, not
+-- merely the next pump tick. A direct native message clears the mark immediately.
 local offlineUntil = {}
-local OFFLINE_BACKOFF = 2
+local OFFLINE_BACKOFF = 600
+local recentWhispers = {}
+local OFFLINE_REPLY_WINDOW = 10 -- the existing Accord.QUIET native-response window
+local MarkOffline
 local peers = {}
 -- Two priorities, each with single messages and whole transfers. Intrusive lists keep
 -- the pump, keyed replacement and removal O(1); capacity still counts unsent messages.
@@ -934,6 +938,20 @@ local RETRY_MAX = 5
 -- (Named apart from the channel guard's Locked further down, a different thing.)
 local function InLockdown() return ns.ChatLocked ~= nil and ns.ChatLocked() == true end
 
+-- The server may deliver its offline notice after an older send API returned nil
+-- or success. Only a whisper this client actually handed to that API may match it.
+local function RememberWhisper(name)
+	local now, count = GetTime(), 0
+	for key, row in pairs(recentWhispers) do
+		if row.untilAt <= now then recentWhispers[key] = nil else count = count + 1 end
+	end
+	local key = ns.TellName(name):lower()
+	if not recentWhispers[key] and count >= MAX_QUEUE then return nil end
+	local row = { key = key, shown = ns.DisplayName(name):lower(), untilAt = now + OFFLINE_REPLY_WINDOW }
+	recentWhispers[key] = row
+	return row
+end
+
 -- Player text goes through the logged API, Blizzard's function for plain text payloads
 -- (receivers get CHAT_MSG_ADDON_LOGGED). Clients without it use the usual one.
 local function SendNow(dist, msg, logged, whisperTo)
@@ -959,7 +977,11 @@ local function SendNow(dist, msg, logged, whisperTo)
 		local marked, m = pcall(A.Tried, whisperTo)
 		mark = marked and type(A.Untried) == "function" and m or nil
 	end
+	local attempt = dist == "WHISPER" and ns.GamepadUI() and RememberWhisper(whisperTo) or nil
 	local ok, res = pcall(send, ns.PREFIX, msg, dist, target)
+	-- An inline native offline event is stronger than the old API's generic success.
+	if ok and attempt and attempt.offline then res = 12 end
+	if attempt and (not ok or RETRYABLE[res]) then recentWhispers[attempt.key] = nil end
 	if mark and (not ok or RETRYABLE[res]) then pcall(A.Untried, mark)
 	elseif mark and not IsSuccess(res) then pcall(A.Untried, mark, A.REFUSED_GRACE or 0) end
 	if ok and IsSuccess(res) then
@@ -1030,6 +1052,7 @@ SyncGuild = function(scopeChanged)
 	if guild == peerGuild and not scopeChanged then return end
 	peerGuild = guild
 	wipe(offlineUntil)
+	wipe(recentWhispers)
 	guildSession = guildSession + 1
 	guildAsm, outsiderAsm, whisperAsm = Codec.NewAssembler(), Codec.NewAssembler(), Codec.NewAssembler()
 	if scopeChanged then asm = Codec.NewAssembler() end
@@ -1108,12 +1131,43 @@ local function Valid(job, now)
 	if QuietHolds(job.parts[job.i]) then return false, "quiet" end
 	return true
 end
-local function MarkOffline(key, now)
+MarkOffline = function(key, now)
 	local count = 0
 	for name, untilAt in pairs(offlineUntil) do
 		if untilAt <= now then offlineUntil[name] = nil else count = count + 1 end
 	end
-	if count < MAX_QUEUE then offlineUntil[key] = now + OFFLINE_BACKOFF end
+	if offlineUntil[key] or count < MAX_QUEUE then offlineUntil[key] = now + OFFLINE_BACKOFF end
+end
+
+-- Availability, not authority: keep electors from spending their only probe on a
+-- recipient whose queued whisper would be refused locally. Native presence clears it.
+function Comm.WhisperOffline(name)
+	if not ns.GamepadUI() or type(name) ~= "string" or ns.Secret("addon whisper recipient", name) then return false end
+	return (offlineUntil[ns.TellName(name):lower()] or 0) > GetTime()
+end
+
+-- This observes the event; it never filters it or writes into the game's chat UI.
+-- A secret line or a recipient we did not recently attempt changes nothing. The
+-- native line cannot distinguish our send from a player's send to that same name.
+function Comm.NotFound(text) -- gp:whisper-offline
+	if not ns.Gate.Allowed("whisper-offline") then return false end
+	if not ns.GamepadUI() or type(text) ~= "string" or ns.Secret("addon whisper offline", text) then return false end
+	local T = ns.Treasury
+	local pattern = type(T) == "table" and type(T.NotFoundPattern) == "function" and T.NotFoundPattern()
+	local name = type(pattern) == "string" and text:match(pattern)
+	if type(name) ~= "string" then return false end
+	name = name:gsub("^'", ""):gsub("'$", "")
+	name = ((ns.splitNames and ns.Normal(name)) or name):lower()
+	local now = GetTime()
+	for key, row in pairs(recentWhispers) do
+		if row.untilAt <= now then recentWhispers[key] = nil
+		elseif name == key or name == row.shown then
+			row.offline = true
+			MarkOffline(key, now)
+			return true
+		end
+	end
+	return false
 end
 local function SendJob(job, now)
 	local valid, why = Valid(job, now)
@@ -2558,8 +2612,9 @@ local function OnAddonMessage(fromWire, prefix, text, dist, sender, target, zone
 	if ns.Secret("addon message", text, dist, sender, target, localID, channelName) then return end
 	if type(sender) ~= "string" or sender == "" or type(text) ~= "string" then return end
 	SyncGuild()
-	if fromWire and dist == "WHISPER" and next(offlineUntil) then
-		offlineUntil[ns.TellName(sender):lower()] = nil
+	if fromWire and (dist == "WHISPER" or dist == "GUILD") and (next(offlineUntil) or next(recentWhispers)) then
+		local key = ns.TellName(sender):lower()
+		offlineUntil[key], recentWhispers[key] = nil, nil
 	end
 	-- Nothing another player sends reaches a screen, a tooltip, the map, a popup or a copy box
 	-- with an escape code in it (0.9.2): every message but a chat line loses its "|" and its
@@ -2853,6 +2908,7 @@ ns.On("LOGIN", function()
 	-- No key yet? Ask our guild once (officers who have it answer).
 	ns.After(20, "key request", Comm.RequestKey)
 	ns.RegisterEvent("CHAT_MSG_ADDON", function(...) return OnAddonMessage(true, ...) end)
+	ns.RegisterEvent("CHAT_MSG_SYSTEM", Comm.NotFound)
 	-- 1.4.3: a message the relay carried, taken as if it had come on the channel from its origin
 	-- (Relay.lua); logged as its origin sent it.
 	function Comm.Inject(dist, sender, text, logged)

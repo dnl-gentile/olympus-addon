@@ -6926,7 +6926,8 @@ test("gamepad offline whispers: one native refusal settles a same-target burst a
 	result[A] = 0
 	C.Fire("CHAT_MSG_ADDON", ns.PREFIX, "QS~1", "WHISPER", A)
 	queue(A); drain(); eq(calls[A], 2); eq(settled[#settled].ok, true)
-	C.Advance(3); queue(B); drain(); eq(calls[B], 2, "a silent peer gets a fresh attempt after the window")
+	C.Advance(3); queue(B); drain(); eq(calls[B], 1, "an offline peer stays out beyond the next pump ticks")
+	C.Advance(600); queue(B); drain(); eq(calls[B], 2, "a silent peer gets a bounded fresh attempt after a relay recheck")
 	C.Switch(false)
 	result[B] = 0; queue(B); drain(); eq(calls[B], 3, "mouse mode sends normally")
 	C.Switch(true)
@@ -6939,6 +6940,102 @@ test("gamepad offline whispers: one native refusal settles a same-target burst a
 	eq(calls[A], 6, "a previously offline wire address gets a fresh attempt in a new scope")
 	GP.Covers("system-filters")
 	NoErrors(C, "gamepad offline whisper burst")
+end)
+
+local function OfflineProbeWorld(fn)
+	local C, ns = Session(true, { surname = "Example" })
+	local calls, replies, settled = {}, {}, {}
+	local function Send(_, _, dist, target)
+		if dist ~= "WHISPER" then return 0 end
+		calls[target] = (calls[target] or 0) + 1
+		if type(replies[target]) == "function" then return replies[target]() end
+		return replies[target] or 0
+	end
+	C.env.C_ChatInfo.SendAddonMessage, C.env.C_ChatInfo.SendAddonMessageLogged = Send, Send
+	local function queue(target)
+		assert(ns.Comm.Whisper(target, "QS~1", nil, false, false, function(ok, why, attempted)
+			settled[#settled + 1] = { ok = ok, why = why, attempted = attempted }
+		end))
+		for _ = 1, 65 do if ns.Comm.QueueSize() == 0 then break end; ns.Comm.Pump() end
+		eq(ns.Comm.QueueSize(), 0)
+	end
+	fn(C, ns, calls, replies, settled, queue)
+	GP.Covers("system-filters")
+	GP.Covers("whisper-offline")
+	Check(C.ledger, "gamepad offline probes")
+	NoErrors(C, "gamepad offline probes")
+end
+
+test("1.6.8 gamepad offline probes: asynchronous native errors hold only recent own recipients and native presence restores them", function()
+	OfflineProbeWorld(function(C, ns, calls, replies, settled, queue)
+		local A, B = "Officer Example", "User Example"
+		local line = "No player named 'Officer Example' is currently playing."
+		C.Fire("CHAT_MSG_SYSTEM", line)
+		replies[A] = function() return nil end -- older logged APIs accept without a result code
+		queue(A); eq(calls[A], 1, "a player error before any own attempt cannot block the first addon probe")
+		eq(settled[1].ok, true, "the native API accepted its call, not a delivery receipt")
+		eq(ns.Accord.QuietLine(nil, "CHAT_MSG_SYSTEM", line), false, "the player's own error to that same recipient is never hidden in gamepad mode")
+		eq(ns.Relay.QuietLine(nil, "CHAT_MSG_SYSTEM", line), false)
+		C.Fire("CHAT_MSG_SYSTEM", line)
+		eq(settled[1].ok, true, "a native error cannot rewrite a completed send callback or identify which whisper produced the line")
+		C.Advance(3)
+		queue(A); eq(calls[A], 1, "the delayed native reply outlives the old two-second backoff")
+		eq(settled[#settled].ok, false); eq(settled[#settled].why, 12); eq(settled[#settled].attempted, false)
+		C.Fire("CHAT_MSG_SYSTEM", "No player named 'User Example' is currently playing.")
+		queue(B); eq(calls[B], 1, "an error for the player's or another addon's target does not block our first probe")
+		ns.Comm.Inject("WHISPER", A, "QS~1"); queue(A)
+		eq(calls[A], 1, "a relayed sender label proves no native presence")
+		C.Fire("CHAT_MSG_ADDON", "SOMEOTHERADDON", "QS~1", "WHISPER", A)
+		queue(A); eq(calls[A], 1, "an unrelated prefix does not supply this addon's recovery signal")
+		C.Fire("CHAT_MSG_ADDON", ns.PREFIX, "QS~1", "GUILD", B)
+		queue(A); eq(calls[A], 1, "another native peer cannot clear this recipient's offline state")
+		C.Fire("CHAT_MSG_ADDON", ns.PREFIX, "QS~1", "GUILD", A)
+		queue(A); eq(calls[A], 2, "a server-stamped guild packet immediately restores the reachable recipient")
+		local filtered = 0
+		for _, cb in ipairs(C.callbacks) do if cb.kind == "AddMessageEventFilter" then filtered = filtered + 1 end end
+		eq(filtered, 0, "no native chat filter was enabled in gamepad mode")
+	end)
+end)
+
+test("1.6.8 gamepad offline probes: an inline server error beats generic API success without repeating the call", function()
+	OfflineProbeWorld(function(C, ns, calls, replies, settled, queue)
+		local A = "Officer Example"
+		replies[A] = function()
+			C.Fire("CHAT_MSG_SYSTEM", "No player named 'Officer Example' is currently playing.")
+			return 0
+		end
+		queue(A); queue(A)
+		eq(calls[A], 1); eq(#settled, 2)
+		eq(settled[1].ok, false); eq(settled[1].why, 12)
+		eq(settled[2].ok, false); eq(settled[2].why, 12); eq(settled[2].attempted, false)
+	end)
+end)
+
+test("1.6.8 gamepad offline probes: stale or secret errors do nothing and mouse input keeps its existing transport", function()
+	OfflineProbeWorld(function(C, ns, calls, replies, settled, queue)
+		local A = "Officer Example"
+		queue(A)
+		C.Advance(11)
+		C.Fire("CHAT_MSG_SYSTEM", "No player named 'Officer Example' is currently playing.")
+		queue(A); eq(calls[A], 2, "an old attempt cannot adopt an unrelated native error")
+		local secret = "No player named 'Officer Example' is currently playing."
+		local isSecret = C.env.issecretvalue
+		C.env.issecretvalue = function(value) return value == secret end
+		C.Fire("CHAT_MSG_SYSTEM", secret)
+		C.env.issecretvalue = isSecret
+		queue(A); eq(calls[A], 3, "a secret line remains unread")
+		replies[A] = 12; queue(A); eq(calls[A], 4)
+		C.Switch(false)
+		C.Switch(true)
+		queue(A); eq(calls[A], 4, "switching away and back without a successful send does not restart offline probing")
+		C.Switch(false)
+		replies[A] = 0; queue(A); eq(calls[A], 5, "the gamepad-only backoff never blocks mouse-mode sends")
+		C.Switch(true)
+		queue(A); eq(calls[A], 6, "success in mouse mode cleared the offline mark")
+		ns.Comm.RealmChanged()
+		C.Fire("CHAT_MSG_SYSTEM", "No player named 'Officer Example' is currently playing.")
+		queue(A); eq(calls[A], 7, "old-scope attempts and refusals cannot affect a new realm scope")
+	end)
 end)
 
 -- 1.4.0, the Board's group listings (Groups.lua, the review of PR #62): its sections in Olympus's

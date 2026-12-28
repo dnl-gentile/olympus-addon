@@ -1,8 +1,8 @@
--- What WoW: Forever's client offers, as its own UI source shows it (build 71309): made by
+-- What WoW: Forever's client offers, as its own UI source shows it (build 71619): made by
 -- scripts/forever-api.lua from the extracted Interface folder; do not edit. tests/gamepad.lua checks
 -- its stand-ins against it: a stand-in may offer only what the client has.
 return {
-	build = 71309,
+	build = 71619,
 	globals = {
 		[""] = false,
 		["ACCEPT"] = "used",

@@ -57,7 +57,7 @@ local ADDON, ns = ...
 -- gamepad pass (tests/gamepad.lua), with the gamepad UI on and across switches (AGENTS.md).
 
 -- The Forever client build the pins were last checked against (1.60.1).
-ns.GAMEPAD_CHECKED_BUILD = 71309
+ns.GAMEPAD_CHECKED_BUILD = 71619
 
 local APPROVED = "the author, 2026-10-04"
 
@@ -235,6 +235,9 @@ ns.GAMEPAD = {
 	{ id = "system-filters", kind = "chat-filter", files = { "FarkleTable.lua", "Wanted.lua", "Accord.lua", "Relay.lua" },
 		guard = "gate", toPad = "inert", toMouse = "on", safe = "off",
 		why = "Chat filters on the game's system lines (ChatFrame_AddMessageEventFilter): a Farkle table's rolls when its players hide them (/oly farkle chatrolls off), and the server's no-such-player line for a sighting's whisper or for the BattleTag's whisper to a moderation team member who just left (1.2.5.1, Accord.lua); and (1.4.6, Relay.lua) the same line for a relay or a reporter the relay whispered (1.6.0: for any whisper Olympus handed the game, one line per whisper, Accord.Tried from Comm.SendNow, the relay's filter asking the Accord's; the player's own whisper's line shows); registered only where the gate allows, never removed, and doing nothing from their first line with the gamepad UI." },
+	{ id = "whisper-offline", kind = "events", files = { "Comm.lua" },
+		guard = "own", toPad = "stays", toMouse = "nothing", safe = "keep",
+		why = "Read-only native offline notices for a recipient this client actually whispered within ten seconds. With gamepad input only, a confirmed offline recipient is left out of queued addon whispers for ten minutes, or until a direct server-stamped guild or whisper packet arrives. No chat filter or native frame is installed, no error line is hidden, and mouse sends keep their existing path at login and across both switches." },
 	{ id = "load-companion", kind = "load", files = { "ArenaNet.lua" },
 		guard = "own", toPad = "stays", toMouse = "nothing", safe = "keep",
 		why = "Loading Olympus's own load-on-demand companion, Olympus_Arena (C_AddOns.LoadAddOn), when the player opens the Arena. The load itself touches nothing of the game's UI; what the companion's files reach of it is tagged and registered here like Olympus's own (the audit scans Olympus_Arena/ too)." },

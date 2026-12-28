@@ -1432,15 +1432,15 @@
     {
       "id": "feat-borders-nameplates",
       "topic": "features",
-      "status": "current (1.1.5)",
+      "status": "current (1.6.8)",
       "questions": [
         "What are the gold wings on portraits?",
         "What's the star on nameplates?",
         "How do I turn them off?"
       ],
-      "answer": "Elite borders on your target, focus and portrait: gold wings for the King, silver for the High Council, bronze for guild masters, plain bronze for those they name. Nameplates and the game's chat show the same marks, a star for other members. /oly borders, nameplates or chatmarks off hides them.",
-      "in_game": "Borders and marks: the King gold, the High Council silver, guild masters and those they name bronze, other members a star (not in guild chat). /oly borders, nameplates or chatmarks off hides them.",
-      "notes": "The README's Commands table, and the Channels section's Marks in the game's own chat (1.1.5).",
+      "answer": "King gold, High Council silver, guild masters bronze wings. Legates and correspondents use separate verified office shields, not plain bronze. Earned honour frames may replace role borders. Other members get a star outside guild chat. /oly borders, nameplates or chatmarks off hides each display.",
+      "in_game": "King gold, High Council silver, guild masters bronze wings; appointees get office shields. Other members get a star outside guild chat. /oly borders, nameplates or chatmarks off hides marks.",
+      "notes": "Current portrait and office presentation: README Commands table, Borders.Report, Borders.RoleBadgeOfName and HonorsNet.Verified. The retained plain bronze role art is preview-only; office appointments do not award it.",
       "sources": [
         "L.HELP_BORDERS",
         "L.HELP_NAMEPLATES",

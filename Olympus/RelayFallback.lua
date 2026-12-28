@@ -234,6 +234,22 @@ local function ObserveGroup(now)
 	end
 end
 
+local function Offline(name)
+	return type(ns.Comm.WhisperOffline) == "function" and ns.Comm.WhisperOffline(name) == true
+end
+local function SkipOffline(name)
+	if not Offline(name) then return false end
+	-- Remember excluded addresses only so native recovery can invalidate this cached
+	-- shortlist immediately. Comm's bounded offline map still owns the availability.
+	cache.offline[Key(name)] = name
+	return true
+end
+local function AvailabilityChanged()
+	for _, name in ipairs(cache.list or {}) do if Offline(name) then return true end end
+	for _, name in pairs(cache.offline or {}) do if not Offline(name) then return true end end
+	return false
+end
+
 local function NativeCandidates(now, day, seen)
 	local R = ns.Relay
 	local mine = NativeName(ns.me)
@@ -243,7 +259,7 @@ local function NativeCandidates(now, day, seen)
 	local best, official = {}, {}
 	for _, name in ipairs(R.Names(true)) do official[Key(name)] = true end
 	local function Consider(full, guild, heard)
-		if not full or guild == "" then return end
+		if not full or guild == "" or SkipOffline(Address(full)) then return end
 		local key = Key(full)
 		local a = answers[key]
 		if seen[key] or official[key] or R.IsLeftOut(full) or Quarantined(full) then return end
@@ -273,6 +289,7 @@ end
 -- the name and the day (two clients that heard the same reporters ask the same ones).
 local function Rendezvous(now)
 	local list, seen = {}, {}
+	cache.offline = {}
 	local day = math.floor(now / 86400)
 	local guilds = ns.rdb and ns.rdb.guilds
 	for guild, g in pairs(type(guilds) == "table" and guilds or {}) do
@@ -284,7 +301,7 @@ local function Rendezvous(now)
 		local refused = a and (a.kind == "none" or a.kind == "N") and Fresh(a, now)
 		if short ~= "" and not seen[key] and #short <= NAME_MAX and not short:find("[~,|%c]")
 			and now - (tonumber(g.t) or 0) <= F.RENDEZVOUS_FOR and not R.IsRelay(short)
-			and ScopedPeer(who) and not R.IsLeftOut(who) and not Quarantined(who) and not refused then
+			and ScopedPeer(who) and not R.IsLeftOut(who) and not Quarantined(who) and not refused and not SkipOffline(short) then
 			seen[key] = true
 			list[#list + 1] = { name = short, guild = Lower(g.guild or guild), score = Hash(key .. "#" .. day) }
 		end
@@ -314,14 +331,22 @@ local function Rendezvous(now)
 	for _, candidate in ipairs(list) do Add(candidate) end
 	return out
 end
+local function AvailableCandidates(names)
+	if type(ns.Comm.WhisperOffline) ~= "function" then return names end
+	local out = {}
+	for _, name in ipairs(names) do
+		if not Offline(name) then out[#out + 1] = name end
+	end
+	return out
+end
 -- The candidates in order, where they came from ("list" or "rendezvous"), and the list held.
 function F.Candidates(now)
 	now = now or Now()
 	local c = Stored(now)
-	if not cache.list or now < cache.at or now - cache.at >= 60 then
+	if not cache.list or now < cache.at or now - cache.at >= 60 or AvailabilityChanged() then
 		cache.list, cache.at, cache.combined = Rendezvous(now), now, nil
 	end
-	if not c or #c.names == 0 then return cache.list, "rendezvous", nil end
+	if not c or #c.names == 0 then return AvailableCandidates(cache.list), "rendezvous", nil end
 	if cache.held ~= c or not cache.combined then
 		local names, seen = {}, {}
 		-- Try the published list first. A recent reporter can take a seat if those candidates
@@ -336,7 +361,7 @@ function F.Candidates(now)
 		end
 		cache.held, cache.combined = c, names
 	end
-	return cache.combined, "list", c
+	return AvailableCandidates(cache.combined), "list", c
 end
 
 -- A signed relay's list heard (its own word, on the channel: by its reporters' hand-over or across).
@@ -1081,7 +1106,7 @@ function F.Reset() -- (tests: Relay.Reset calls it through Relay.ResetHooks)
 	wipe(native); groupChecked, retryAt, probeWindow, probes = -math.huge, -math.huge, -math.huge, 0
 	wipe(answers); wipe(registrants); wipe(drip); wipe(sets); wipe(picks); wipe(strikes); wipe(rowsHeard); wipe(firstSeen)
 	serving, dripBusy, lastPick, lastWhy, lastPublish = nil, false, false, nil, -math.huge
-	cache.list, cache.at, cache.held, cache.combined = nil, -math.huge, nil, nil
+	cache.list, cache.at, cache.held, cache.combined, cache.offline = nil, -math.huge, nil, nil, nil
 	for k in pairs(stats) do stats[k] = 0 end
 	local R = ns.Relay
 	if type(R) == "table" and type(R.ResetHold) == "function" then R.ResetHold() end

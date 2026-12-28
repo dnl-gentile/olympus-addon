@@ -1796,7 +1796,7 @@ test("cold provisional budget: a local send failure refunds the current window's
 	end)
 end)
 
-test("cold provisional budget: a gamepad offline backoff refunds a probe that never reached the wire", function()
+test("cold provisional budget: a gamepad offline candidate leaves its seat available until native presence", function()
 	GamepadStyle(true)
 	World(function(W)
 		local e = Cold(W, "Elector", "Olympus Oak", true)
@@ -1813,9 +1813,45 @@ test("cold provisional budget: a gamepad offline backoff refunds a probe that ne
 		W.As(e, F.Want)
 		W.Flush()
 		eq(#W.Sent(e, "RE~2~P", p.name), 0, "no native probe during the recent offline refusal")
+		for _, name in ipairs((W.As(e, F.Candidates))) do
+			eq(name == p.name, false, "a known offline recipient cannot reserve the only probe")
+		end
+		eq(W.As(e, e.c.Comm.WhisperOffline, p.name), true)
+		W.As(e, e.deliver, "WHISPER", p.name, "QS~1")
+		eq(W.As(e, e.c.Comm.WhisperOffline, p.name), false, "the native sender is reachable again")
 		W.Advance(F.TICK + 1, 1)
-		eq(#W.Sent(e, "RE~2~P", p.name), 1, "the refunded seat gets a real attempt before the minute ends")
+		eq(#W.Sent(e, "RE~2~P", p.name), 1, "native presence permits a real attempt before the minute ends")
 		eq(W.As(e, F.IsElected, p.c.me), true)
+	end)
+end)
+
+test("cold provisional budget: a gamepad offline candidate cannot starve a healthy peer", function()
+	GamepadStyle(true)
+	World(function(W)
+		local e = Cold(W, "Elector", "Olympus Oak", true)
+		local a = Cold(W, "Amber", "Olympus Birch")
+		local b = Cold(W, "Birch", "Olympus Elm")
+		local F, send = e.c.RelayFallback, e.chat.SendAddonMessage
+		F.NATIVE_ASKS = 1
+		Saw(W, e, a.c.me, a.guild)
+		Saw(W, e, b.c.me, b.guild)
+		local candidates = {}
+		for _, name in ipairs((W.As(e, F.Candidates))) do
+			if ns.ShortName(name) ~= ns.ShortName(e.c.me) then candidates[#candidates + 1] = name end
+		end
+		eq(#candidates, 2)
+		local offline, healthy = candidates[1], candidates[2]
+		e.chat.SendAddonMessage = function(prefix, msg, ...)
+			if msg == "QS~1" then return 12 end
+			return send(prefix, msg, ...)
+		end
+		W.As(e, e.c.Comm.Whisper, offline, "QS~1")
+		W.Flush()
+		W.As(e, F.Want)
+		W.Flush()
+		eq(#W.Sent(e, "RE~2~P", offline), 0)
+		eq(#W.Sent(e, "RE~2~P", healthy), 1, "the healthy peer uses the first probe immediately")
+		eq(W.As(e, F.IsElected, healthy), true)
 	end)
 end)
 
@@ -1899,6 +1935,87 @@ test("cold provisional mixed versions: an old client that goes quiet after its n
 		eq(#W.Sent(e, "RE~2~P", old.name), 1)
 		eq(#W.Sent(e, "RE~1~P", old.name), 0)
 		eq(W.As(e, e.c.RelayFallback.IsElected, old.c.me), false)
+	end)
+end)
+
+
+-- 1.6.8: offline filtering must happen before a bounded shortlist is filled, not
+-- only after it. These refusals come from the real Comm transport, not a stubbed
+-- availability answer; the peer's election uses the real fallback handlers.
+test("1.6.8 offline shortlist: held historical candidates cannot hide a healthy native route beyond the cap", function()
+	GamepadStyle(true)
+	World(function(W)
+		local e = Cold(W, "Elector", "Olympus Oak", true)
+		local p = Cold(W, "Reachable", "Olympus Birch")
+		local F = e.c.RelayFallback
+		for i = 1, F.RENDEZVOUS_TOP do
+			local guild = "Olympus Missing " .. i
+			e.c.rdb.guilds[guild] = { guild = guild, reporterFull = "Missing" .. i .. "-" .. EU, t = W.now }
+		end
+		Saw(W, e, p.c.me, p.guild)
+		eq(#W.As(e, F.Candidates), F.RENDEZVOUS_TOP)
+		local send = e.chat.SendAddonMessage
+		e.chat.SendAddonMessage = function(prefix, msg, ...)
+			if msg == "QS~1" then return 12 end
+			return send(prefix, msg, ...)
+		end
+		for i = 1, F.RENDEZVOUS_TOP do W.As(e, e.c.Comm.Whisper, "Missing" .. i, "QS~1") end
+		W.Flush()
+		for i = 1, F.RENDEZVOUS_TOP do eq(W.As(e, e.c.Comm.WhisperOffline, "Missing" .. i), true) end
+		W.As(e, F.Want)
+		W.Advance(65, 1)
+		eq(#W.Sent(e, "RE~2~P", p.name), 1, "held historical names leave recovery capacity")
+		eq(W.As(e, F.IsElected, p.c.me), true)
+		assert(#W.As(e, F.Candidates) <= F.RENDEZVOUS_TOP)
+	end)
+end)
+
+test("1.6.8 offline shortlist: a held native representative cannot suppress a healthy guildmate", function()
+	GamepadStyle(true)
+	World(function(W)
+		local e = Cold(W, "Elector", "Olympus Oak", true)
+		local a = Cold(W, "Amber", "Olympus Birch")
+		local b = Cold(W, "Birch", a.guild)
+		local F, chosen = e.c.RelayFallback
+		Saw(W, e, a.c.me, a.guild); Saw(W, e, b.c.me, b.guild)
+		for _, name in ipairs((W.As(e, F.Candidates))) do
+			if ns.ShortName(name) ~= e.name then chosen = ns.ShortName(name) end
+		end
+		assert(chosen == a.name or chosen == b.name, "one actual representative of their guild")
+		local healthy = chosen == a.name and b or a
+		local send = e.chat.SendAddonMessage
+		e.chat.SendAddonMessage = function(prefix, msg, ...)
+			if msg == "QS~1" then return 12 end
+			return send(prefix, msg, ...)
+		end
+		W.As(e, e.c.Comm.Whisper, chosen, "QS~1"); W.Flush()
+		W.As(e, F.Want); W.Advance(65, 1)
+		eq(#W.Sent(e, "RE~2~P", healthy.name), 1, "availability is checked before best-per-guild selection")
+		eq(W.As(e, F.IsElected, healthy.c.me), true)
+	end)
+end)
+
+test("1.6.8 offline shortlist: native presence immediately restores a candidate excluded from a nonempty cache", function()
+	GamepadStyle(true)
+	World(function(W)
+		local e = Cold(W, "Elector", "Olympus Oak", true)
+		local a = Cold(W, "Amber", "Olympus Birch")
+		local b = Cold(W, "Birch", "Olympus Elm")
+		local F, send = e.c.RelayFallback, e.chat.SendAddonMessage
+		e.chat.SendAddonMessage = function(prefix, msg, ...)
+			if msg == "QS~1" then return 12 end
+			return send(prefix, msg, ...)
+		end
+		W.As(e, e.c.Comm.Whisper, a.name, "QS~1"); W.Flush()
+		Saw(W, e, a.c.me, a.guild); Saw(W, e, b.c.me, b.guild)
+		local before = W.As(e, F.Candidates)
+		assert(#before > 0, "other candidates keep the cache nonempty")
+		for _, name in ipairs(before) do eq(ns.ShortName(name) == a.name, false) end
+		W.As(e, e.deliver, "WHISPER", a.name, "QS~1")
+		eq(W.As(e, e.c.Comm.WhisperOffline, a.name), false)
+		local found = false
+		for _, name in ipairs((W.As(e, F.Candidates))) do if ns.ShortName(name) == a.name then found = true end end
+		eq(found, true, "native recovery does not wait for the minute-long candidate cache")
 	end)
 end)
 
