@@ -2333,7 +2333,7 @@ end
 -- waits only while PRIVATE_RANK_ROOM places are left and never makes room; another message that
 -- needs room drops the oldest ranking row first (its next ask brings it again), and only with none
 -- left the oldest message waiting. A sister guild's bank snapshot is never lost to a catch-up.
-function Treasury.Private(to, kind, msg, key, pieces)
+local function QueuePrivate(to, kind, msg, key, pieces, prepared)
 	if type(to) ~= "string" or to == "" or type(msg) ~= "string" or msg == "" then return false end
 	to = ns.FullName(to)
 	if SameChar(to, ns.me) then return false end
@@ -2348,7 +2348,7 @@ function Treasury.Private(to, kind, msg, key, pieces)
 		end
 		if not waiting then return false end
 	end
-	if not def or not def.send or def.send(to, msg) ~= true then return false end
+	if not def or not def.send or def.send(to, msg, prepared) ~= true then return false end
 	local last = sentTo[to] and sentTo[to][key]
 	if last and last.msg == msg and ns.Now() - last.at < (def.repeatAfter or Treasury.PRIVATE_REPEAT) then return false end
 	if sending and sending.to == to and sending.key == key and sending.msg == msg then return false end
@@ -2374,6 +2374,10 @@ function Treasury.Private(to, kind, msg, key, pieces)
 	outbox[#outbox + 1] = { to = to, kind = kind, key = key, msg = msg, pieces = pieces, me = ns.me, guild = GetGuildInfo("player") }
 	PumpPrivate()
 	return true
+end
+
+function Treasury.Private(to, kind, msg, key, pieces)
+	return QueuePrivate(to, kind, msg, key, pieces)
 end
 
 -- What PRIVATE_GAP held goes now, as it is now, where the gap is over (every minute: the
@@ -2572,13 +2576,6 @@ local function DirectRankRows()
 	for _, row in ipairs(type(rank) == "table" and type(rank.rows) == "table" and rank.rows or {}) do rows[#rows + 1] = row end
 	return rows
 end
-local function DirectRankWire(guild)
-	local key = ns.Fold(guild)
-	for _, row in ipairs(DirectRankRows()) do
-		if ns.Fold(row.guild) == key then return RankRelayWire(row) end
-	end
-end
-
 local function PruneRankRelays()
 	local s = RankRelayRoot(false)
 	if not s then return end
@@ -2710,19 +2707,22 @@ local function RankRelayMessages()
 end
 function Treasury.SendRankRelays(to)
 	if not RankRelayMe() or not RankRelayAudience(to) then return 0 end
-	local n = 0
-	for key, e in pairs(RankRelayMessages()) do
-		if Treasury.Private(to, "TY", e.wire, "TY " .. key) then n = n + 1 end
+	-- One synchronous catch-up admits rows from one prepared ranking, rather than rebuilding
+	-- every bank once per row. No prepared data is retained on a transfer: PrivateValid still
+	-- checks the current ranking, sender and audience before every actual dispatch.
+	local n, prepared = 0, RankRelayMessages()
+	for key, e in pairs(prepared) do
+		if QueuePrivate(to, "TY", e.wire, "TY " .. key, nil, prepared) then n = n + 1 end
 	end
 	return n
 end
 
 Treasury.OnPrivate("TY", { from = RankRelayAudience, to = RankRelayMe, ranking = true,
-	send = function(to, msg)
+	send = function(to, msg, prepared)
 		if not RankRelayMe() or not RankRelayAudience(to) then return false end
 		local row, wire = ReadRankRelay(msg)
 		if not row or wire ~= msg then return false end
-		local held = RankRelayMessages()[ns.Fold(row.guild)]
+		local held = (prepared or RankRelayMessages())[ns.Fold(row.guild)]
 		return held ~= nil and held.wire == msg
 	end,
 	handle = Treasury.HandleRankRelay })

@@ -422,9 +422,10 @@ end)
 --   isSelf true for the player's own line, once one of its sends left (a line none of whose sends
 --          left is never recorded, whether it goes from the view or, a squad leader's alone, stays);
 --          false for everyone else's.
--- Nothing until the Olympus Accord is accepted at its current version. The Accord's letter
--- (ACCORD_T6_3), the privacy page (CONSENT_INTRO) and README's Privacy table say so: this
--- function's existence is what the private Companion bridge looks for, so it ships with them.
+-- Nothing until both the Olympus Accord and the separate Companion Accord are accepted at
+-- their current versions. BridgeSections.lua defines the separate disclosure. The record's
+-- scope is described in the Accord's letter (ACCORD_T6_3), the privacy page (CONSENT_INTRO)
+-- and README's Privacy table; the private Companion bridge looks for this function.
 -- RECORDERS_MAX at most; a recorder that errors is skipped and stops nothing (nor does anything
 -- here: ns.RecordChat throws nothing back). RegisterChatObserver above stays as it was.
 -- (The slots are first come: other addons that took them all first leave the Companion's bridge a
@@ -453,6 +454,9 @@ function ns.RecordChat(tier, sender, text, isSelf)
 	if type(ns.AccordAccepted) ~= "function" then return end
 	local okGate, accepted = pcall(ns.AccordAccepted)
 	if not okGate or accepted ~= true then return end
+	-- The private sidecar checks this too; the public recorder must honor the same
+	-- separate disclosure, including No, withdrawal and a missing/changed version.
+	if not OlympusBridge.CompanionAccepted() then return end
 	local C = ns.Codec
 	if C and C.SanitizeChat then
 		local ok, clean = pcall(C.SanitizeChat, text)

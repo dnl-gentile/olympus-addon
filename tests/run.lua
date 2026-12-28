@@ -7588,6 +7588,7 @@ assert(loadfile(ROOT .. "tests/census-ask-answer.lua"))(ns, test, eq, { RelayWor
 assert(loadfile(ROOT .. "tests/relay-mesh.lua"))(ns, test, eq, { RelayWorld = RelayWorld, addon = ADDON_DIR, fixtures = ROOT .. "tests/fixtures/" })
 assert(loadfile(ROOT .. "tests/hop-forever.lua"))(ns, test, eq, { RelayWorld = RelayWorld, addon = ADDON_DIR, fixtures = ROOT .. "tests/fixtures/" })
 assert(loadfile(ROOT .. "tests/relay-fanout.lua"))(ns, test, eq, { RelayWorld = RelayWorld })
+assert(loadfile(ROOT .. "tests/treasury-rank-work.lua"))(ns, test, eq, { RelayWorld = RelayWorld, ADDON_DIR = ADDON_DIR })
 -- 1.5.5: the census snapshot to the registrants as a tree, one snapshot per registrant (tests/relay-tree.lua).
 assert(loadfile(ROOT .. "tests/relay-tree.lua"))(ns, test, eq, { RelayWorld = RelayWorld, FreshComm = FreshComm, addon = ADDON_DIR, fixtures = ROOT .. "tests/fixtures/" })
 -- The packed census snapshot the tree carries (tests/census-pack.lua).
@@ -30153,16 +30154,20 @@ end)
 -- players' Companions agreeing on a line). OlympusBridge.RegisterChatRecorder(fn): fn(tier, sender,
 -- text, isSelf) for each Olympus channel line kept and shown (in the chat frame or its tab), ours
 -- too once it left; never one Olympus's checks refused (a moderator's net-off, timeout or deletion,
--- a repeat, an ignored player), nor one a chat warning refused; nothing before the Olympus Accord;
+-- a repeat, an ignored player), nor one a chat warning refused; nothing before both Accords;
 -- a broken recorder stops nothing; four at most. (The rooms' and the fight rooms' own tests are in
 -- tests/chat-rooms.lua, tests/squads.lua, tests/arena/craft-requests.lua and bones-chat.lua.)
-test("1.2.6 the Companion's chat record: each Olympus channel line shown, ours as our own once it left, never a refused or moderated one, nothing before the Accord, a broken recorder stops nothing, four at most", function()
+test("1.2.6 the Companion's chat record: each Olympus channel line shown, ours as our own once it left, never a refused or moderated one, nothing before both Accords, a broken recorder stops nothing, four at most", function()
 	local B, M, WC, C = OlympusBridge, ns.Moderation, ns.WatchChat, ns.Comm
 	local saved = { hides = M.Hides, silenced = WC.Silenced, tomb = WC.Tombstoned, severe = WC.RefuseSevere,
-		filter = ns.Filter.Hides, accord = ns.db.accord, friends = C_FriendList }
+		filter = ns.Filter.Hides, accord = ns.db.accord, companion = ns.db.companionAccord, attached = B.COMPANION_ATTACHED, friends = C_FriendList }
 	local rec, broken, live = {}, 0, true
 	ns.db.chatMute, ns.rdb.chat = nil, nil
 	local ok, err = pcall(function()
+		-- 1.6.8: the recorder honors the separate disclosure too. This legacy delivery
+		-- test explicitly opts in; tests/bridge-consent.lua checks nil/No/withdrawal.
+		B.COMPANION_ATTACHED = true -- the real privacy item is offered only with the sidecar installed
+		assert(ns.Consent.Choose("companionAccord", true), "accept the real Companion disclosure")
 		eq(type(B.RegisterChatRecorder), "function", "the function the private Companion bridge looks for")
 		eq(B.RegisterChatRecorder("not a function"), false); eq(B.RegisterChatRecorder(nil), false)
 		eq(B.RegisterChatRecorder(function() if live then broken = broken + 1; error("a broken recorder") end end), true)
@@ -30257,7 +30262,7 @@ test("1.2.6 the Companion's chat record: each Olympus channel line shown, ours a
 		for _, must in ipairs({ "The Olympus and guild chat lines your client receives", "Olympus's staff", "your own Olympus Companion", "only the staff see them", "confirm what was said",
 			"to moderate", "your own once one of its sends left", "never a line a chat warning refused", "nor a pinned line",
 			"including those a muted channel, the Olympus channels' flood guard or your own block terms hide locally",
-			"Olympus Accord", "saved at logout or `/reload`" }) do
+			"Olympus Accord", "the separate Olympus Companion Accord", "saved at logout or `/reload`" }) do
 			assert(row:find(must, 1, true), "README's chat record row: " .. must)
 		end
 		-- (The record's review.) The bridge's own row says any addon reads these lines too, ours and
@@ -30274,7 +30279,7 @@ test("1.2.6 the Companion's chat record: each Olympus channel line shown, ours a
 			end
 			assert(bridgeRow, path .. ": the bridge's row")
 			for _, must in ipairs({ "`RegisterChatRecorder`", "as your client receives them", "yours included and locally hidden lines too", "the rooms you are in", "the fight and Bones rooms",
-				"any addon you install can read it, with no Companion", "only once you accepted the Olympus Accord" }) do
+				"any addon you install can read it, with no Companion", "only once you accepted the Olympus Accord", "the separate Olympus Companion Accord" }) do
 				assert(bridgeRow:find(must, 1, true), path .. ": the bridge's row: " .. must)
 			end
 			local privacy = doc:match("\n## Privacy\n(.-)\n|")
@@ -30290,7 +30295,8 @@ test("1.2.6 the Companion's chat record: each Olympus channel line shown, ours a
 	end)
 	live = false
 	M.Hides, WC.Silenced, WC.Tombstoned, WC.RefuseSevere = saved.hides, saved.silenced, saved.tomb, saved.severe
-	ns.Filter.Hides, ns.db.accord, C_FriendList = saved.filter, saved.accord, saved.friends
+	ns.Filter.Hides, ns.db.accord, ns.db.companionAccord, C_FriendList = saved.filter, saved.accord, saved.companion, saved.friends
+	B.COMPANION_ATTACHED = saved.attached
 	ns.db.chatMute, ns.rdb.chat = nil, nil
 	if not ok then error(err, 0) end
 end)
@@ -56940,7 +56946,7 @@ do
 	assert(loadfile(ROOT .. "tests/chat-guild-labels.lua"))(ns, test, eq, WithWindow)
 	-- (1.5.5: the realm families in [Olympus], the dev's dropdown and tags, tests/chat-groups.lua.)
 	assert(loadfile(ROOT .. "tests/chat-groups.lua"))(ns, test, eq, { WithWindow = WithWindow, ADDON_DIR = ADDON_DIR })
-	assert(loadfile(ROOT .. "tests/letter-content.lua"))(ns, test, eq)
+	assert(loadfile(ROOT .. "tests/letter-content.lua"))(ns, test, eq, WithBorders)
 	assert(loadfile(ROOT .. "tests/player-profile-fight-history.lua"))(ns, test, eq, WithWindow)
 	-- (1.2.1: the views' work while nobody looks: the world map, the crafters' board, the Chat tab.)
 	assert(loadfile(ROOT .. "tests/views-perf.lua"))(ns, test, eq, { ADDON_DIR = ADDON_DIR, WithWindow = WithWindow,
@@ -58211,10 +58217,11 @@ do
 			assert(pt:find("L." .. key .. " = ", 1, true), key .. " in pt-BR")
 		end
 		assert(ns.L.COUNCIL_ICON_SET:find("game's chat", 1, true) and ns.L.COUNCIL_ICON_HINT:find("game's chat", 1, true))
-		-- Guild and officer chat: the dragons alone (the author's call), in both languages.
-		assert(ns.L.CHATMARKS_ON:find("Guild and officer chat show the dragons alone, never the star", 1, true), ns.L.CHATMARKS_ON)
-		assert(pt:find("O chat da guilda e o dos oficiais mostram só os dragões, nunca a estrela", 1, true), "pt-BR CHATMARKS_ON")
-		assert(ns.L.HELP_CHATMARKS:find("guild chat the dragons alone", 1, true) and pt:find("no chat da guilda só os dragões", 1, true))
+		-- Guild and officer chat omit the member star, not verified office shields: ChatMarkOf
+		-- accepts every non-member mark. The current wording names both instead of only dragons.
+		assert(ns.L.CHATMARKS_ON:find("Guild and officer chat show role marks and office shields, never the star", 1, true), ns.L.CHATMARKS_ON)
+		assert(pt:find("O chat da guilda e dos oficiais mostra marcas de função e escudos, nunca a estrela", 1, true), "pt-BR CHATMARKS_ON")
+		assert(ns.L.HELP_CHATMARKS:find("outside guild and officer chat", 1, true) and pt:find("fora do chat da guilda e dos oficiais", 1, true))
 		for _, text in ipairs({ ns.L.CHATMARKS_ON, ns.L.HELP_CHATMARKS }) do eq(text:find("never in guild", 1, true), nil, text) end
 	end)
 
@@ -65223,7 +65230,7 @@ end)()
 	end)
 
 	test("1.4.0: the version, the TOC's files in order, the new message types in Comm.lua's list", function()
-		eq(ns.VERSION, "1.6.7") -- the release has one identity in both folders
+		eq(ns.VERSION, "1.6.8") -- the release has one identity in both folders
 		local toc = assert(ReadFile(ADDON_DIR .. "Olympus.toc"))
 		eq(toc:match("## Version:%s*(%S+)"), ns.VERSION)
 		eq(ns.Workshop.Newer("1.4.0", "1.3.3"), true, "the launch release is newer")
@@ -65318,7 +65325,7 @@ assert(loadfile(ROOT .. "tests/federation-automation.lua"))(ns, test, eq)
 local focused = Harness.watchOnly and { "watch", "watch-chat", "chat-strikes", "watch-council-view" }
 		or { "hop", "hop-sightings", "player-sightings", "transport", "admission", "privacy", "census", "authority", "chat-rooms", "war", "watch", "watch-chat", "chat-strikes", "wanted", "wanted-guilds", "wanted-sightings", "map-wanted", "map-names", "king-arrow",
 		"church", "church-count", "church-alts", "church-fullness", "church-view", "church-head", "department-access", "nominees-durable", "watch-council-view", "innkeeper-arrow", "squads", "king-centurions", "court-calls", "weekly-brief", "main-key", "guild-charter", "officer-muster", "dues-history", "accord", "tag-follow",
-		"campaign", "guild-finance", "dues-grace", "dues-roster-checkpoints", "justice-tasks", "justice-shared", "chat-channel-links", "perf", "roster", "census-avg-level", "ranking-rules", "profile-menu", "history-carry", "carry-history", "carry-merger", "party-guard", "profile-effects", "quiet-presence", "record", "realm-pages", "census-clean", "census-stats", "census-jump", "cover", "bridge-people", "bridge-affairs", "site-aggregate", "selftest", "locales-full", "role-briefings", "church-top-relay", "bridge-membership", "verify", "groups", "codec-chunk-ttl", "recruit-ranking" }
+		"campaign", "guild-finance", "dues-grace", "dues-roster-checkpoints", "justice-tasks", "justice-shared", "chat-channel-links", "perf", "roster", "roster-census-privacy", "census-avg-level", "ranking-rules", "profile-menu", "history-carry", "carry-history", "carry-merger", "party-guard", "profile-effects", "quiet-presence", "record", "realm-pages", "census-clean", "census-stats", "census-jump", "cover", "bridge-consent", "bridge-people", "bridge-affairs", "site-aggregate", "selftest", "locales-full", "role-briefings", "church-top-relay", "bridge-membership", "verify", "groups", "codec-chunk-ttl", "recruit-ranking" }
 for _, name in ipairs(focused) do
 	print("tests/" .. name .. ".lua")
 	-- (1.1.6: the Church's files get the harness's UI helpers.)
@@ -65715,8 +65722,8 @@ end)()
 		end
 	end)
 
-	test("1.6.7 release identity: the release agrees across all three TOCs and retains the archived localized letters", function()
-		eq(ns.VERSION, "1.6.7")
+	test("1.6.8 release identity: the quiet release agrees across all three TOCs and retains the explicit 1.6.7 localized letter", function()
+		eq(ns.VERSION, "1.6.8")
 		for _, path in ipairs({ "Olympus/Olympus.toc", "Olympus_Arena/Olympus_Arena.toc" }) do
 			local toc = assert(ReadFile(ROOT .. path))
 			eq(toc:match("## Version:%s*(%S+)"), ns.VERSION, path)
@@ -65732,12 +65739,13 @@ end)()
 				assert(loadfile(ADDON_DIR .. "Letters.lua"))("Olympus", lns)
 				local title, body = lns.Letters.Text("1.6.7")
 				local key = "LETTER_1_6_7"
-				eq(title, lns.Letters.DrawMarks(rawget(lns.L, key .. "_TITLE")), code .. ": current localized letter title")
-				eq(body, lns.Letters.DrawMarks(rawget(lns.L, key)), code .. ": current localized letter body")
+				eq(title, lns.Letters.DrawMarks(rawget(lns.L, key .. "_TITLE")), code .. ": archived 1.6.7 localized letter title")
+				eq(body, lns.Letters.DrawMarks(rawget(lns.L, key)), code .. ": archived 1.6.7 localized letter body")
 				eq(body:find("1.1.6", 1, true), nil, code .. ": no old build label")
 				eq(lns.Letters.Versions()[1], "1.6.7", code .. ": requested letter is first")
 				eq(lns.Letters.Versions()[2], "1.6.4", code .. ": previous letter remains next")
-				eq(lns.Letters.Has(ns.VERSION), true, code .. ": requested release letter")
+				eq(lns.Letters.Has(ns.VERSION), false, code .. ": current maintenance release has no new letter")
+				eq(lns.Letters.Has("1.6.7"), true, code .. ": requested historical release letter retained")
 				eq(lns.Letters.Has("1.6.6"), false, code .. ": the prior maintenance release stays quiet")
 				local archiveTitle, archiveBody = lns.Letters.Text("1.6.4")
 				eq(archiveTitle, lns.Letters.DrawMarks(rawget(lns.L, "LETTER_1_6_4_TITLE")), code .. ": archived localized title retained")
@@ -65770,7 +65778,7 @@ end)()
 			eq(w.Letters.Frame().version, ns.VERSION)
 			eq(ns.db.lettersRead[ns.VERSION], true)
 			eq(w.Letters.Ask("update"), false, "shown once per release")
-		end)
+		end, "1.6.7")
 		-- A reader of all previous published letters gets the new candidate's alone.
 		WithLetters(function(w)
 			ns.db.lettersRead = {}
@@ -65778,13 +65786,13 @@ end)()
 			ns.Consent.Show():Hide()
 			eq(w.Letters.Ask("update"), true, "a reader of the previous published letter gets the new one's")
 			eq(w.Letters.Frame().version, ns.VERSION)
-			eq(w.Letters.Frame().body:GetText(), select(2, w.Letters.Text(ns.VERSION)), "only the current letter")
-		end)
+			eq(w.Letters.Frame().body:GetText(), select(2, w.Letters.Text(ns.VERSION)), "only the explicit historical 1.6.7 letter")
+		end, "1.6.7")
 	end)
 
 	test("Maintenance version letters: quiet upgrades schedule no letter or retry timers and keep manual history", function()
 		-- These published maintenance releases stay quiet even when the running release has a letter.
-		for _, release in ipairs({ "1.6.4.1", "1.6.5", "1.6.6" }) do
+		for _, release in ipairs({ "1.6.4.1", "1.6.5", "1.6.6", "1.6.8" }) do
 			for _, pad in ipairs({ false, true }) do
 				for _, baseline in ipairs({ "1.6.3", "1.6.4" }) do
 					WithLetters(function(w)

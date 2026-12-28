@@ -521,9 +521,21 @@ function Roster.Fresh(maxAge)
 	return Roster
 end
 
+-- Automatic census work belongs to an Olympus guild only. Reuse the normal
+-- federation rule, including a differently named guild in the signed list;
+-- this is independent of whether this account accepted the Accord yet.
+local function CensusGuild()
+	if not IsInGuild() then return nil end
+	local guild = PublicString(GetGuildInfo("player"))
+	return guild and ns.IsFederation(guild) and guild or nil
+end
+
 function Roster.TryScan()
 	if not pending or ns.Now() - lastScan < MIN_GAP then return end
 	pending = false
+	-- A requested scan may arrive after leaving or switching guilds. Do not read
+	-- that other roster or write its census diagnostics from the older callback.
+	if not CensusGuild() then return end
 	lastScan = ns.Now()
 	local r = Roster.Scan()
 	if not r or not ns.IsFederation(r.guild) then return end
@@ -547,7 +559,7 @@ function Roster.TryScan()
 end
 
 function Roster.RequestScan(force)
-	if not IsInGuild() then return end
+	if not CensusGuild() then pending = false return end
 	if force then lastScan = 0 end
 	pending = true
 	RequestServerRoster()
